@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { ChevronDown, Coffee, Map as MapIcon, Star, Truck } from 'lucide-react';
 import { useState } from 'react';
 import { riskSwatchStyle } from '../../components/ui/riskStyle';
+import { Spinner } from '../../components/ui/Spinner';
 import { RISK_COLOR, RISK_LABEL, RISK_LEVELS } from '../../lib/risk';
 import { useTripStore } from '../../store/useTripStore';
 import { HEATMAP_RAMPS, legendBands } from '../forecast/colorRamps';
@@ -18,6 +19,7 @@ function SectionTitle({ children }: { children: string }) {
 function HeatScale() {
   const metric = useTripStore((s) => s.heatmapMetric);
   const visible = useTripStore((s) => s.heatmapVisible);
+  const loading = useTripStore((s) => s.heatmapStatus === 'loading');
   const ramp = HEATMAP_RAMPS[metric];
   const bands = legendBands(ramp);
   return (
@@ -27,6 +29,12 @@ function HeatScale() {
         {ramp.label}
         {ramp.unit && <span className="text-ink-muted"> · {ramp.unit}</span>}
         {!visible && <span className="text-ink-faint"> (hidden)</span>}
+        {loading && (
+          <span className="ml-1.5 inline-flex items-center gap-1 align-middle text-[10.5px] text-ink-faint">
+            <Spinner className="size-3 text-accent-400" />
+            loading
+          </span>
+        )}
       </p>
       {/* Dark backing so translucent low-end colours read as they do over the basemap. */}
       <div className="flex h-2.5 overflow-hidden rounded-full bg-surface-950 ring-1 ring-line">

@@ -11,6 +11,7 @@ import type { KeyboardEvent } from 'react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import type { SegmentOption } from '../../components/ui/SegmentedControl';
 import { riskSwatchStyle } from '../../components/ui/riskStyle';
+import { Spinner } from '../../components/ui/Spinner';
 import { formatDayTime, formatTime } from '../../lib/format';
 import { RISK_LABEL } from '../../lib/risk';
 import { usePrefsStore } from '../../store/usePrefsStore';
@@ -312,7 +313,13 @@ const HeatmapControls = memo(function HeatmapControls() {
           heatmapVisible ? 'border-line-strong bg-surface-700 text-ink' : 'border-line text-ink-muted hover:text-ink',
         )}
       >
-        {heatmapVisible ? <Eye aria-hidden className="size-3.5" /> : <EyeOff aria-hidden className="size-3.5" />}
+        {heatmapStatus === 'loading' ? (
+          <Spinner className="size-3.5 text-accent-400" />
+        ) : heatmapVisible ? (
+          <Eye aria-hidden className="size-3.5" />
+        ) : (
+          <EyeOff aria-hidden className="size-3.5" />
+        )}
         <span className="hidden @3xl:inline">Heatmap</span>
         <span className="sr-only @3xl:hidden">Weather heatmap</span>
       </button>
@@ -342,7 +349,7 @@ function StatusLine({ route, originMs, hour }: { route: Route | null; originMs: 
   if (status === 'loading') {
     return (
       <p className="truncate text-[11.5px] text-ink-muted" role="status">
-        Loading forecast grid…
+        Loading weather heatmap…
       </p>
     );
   }
