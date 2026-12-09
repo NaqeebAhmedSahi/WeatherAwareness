@@ -21,6 +21,7 @@ A web app that picks the **safest** of three truck routes. For each route it che
 - [Route recommendation](#route-recommendation)
 - [API reference](#api-reference)
 - [Assumptions and design decisions](#assumptions-and-design-decisions)
+- [Weather providers and API keys](#weather-providers-and-api-keys)
 - [Run locally](#run-locally)
 - [Tests](#tests)
 - [Deploy](#deploy)
@@ -67,7 +68,7 @@ Trip form ── POST /api/analyze/ ──▶ validate request
                                    keep up to 3 distinct routes
                                    place checkpoints every N miles
                                    compute ETAs (65 mph cap, rest breaks)
-                                   fetch hourly weather ───────────▶ Open-Meteo
+                                   fetch hourly weather ───────────▶ Open-Meteo, backups if busy
                                    read each checkpoint at its ETA hour
                                    classify risk (table + load rules)
                                    miles per level, average risk
@@ -83,6 +84,7 @@ Key details:
 - **ETAs.** OSRM gives a duration for every road segment. Each segment is capped at 65 mph for a truck. With hours of service on, a 30-minute break is added after 8 hours of driving and a 10-hour rest after 11 hours, so a long trip reads the forecast for the right hours.
 - **Weather at the ETA.** Wind, gusts and temperature come from the forecast hour nearest the ETA. Rain and snow come from the hourly total that covers the ETA. Everything runs in UTC and is shown in your local time.
 - **Fewer calls.** Checkpoint coordinates are snapped to a 0.05° grid (about 3.5 miles), so nearby checkpoints share one forecast. Many locations go in one Open-Meteo request, and results are cached.
+- **Weather failover.** If Open-Meteo is rate-limited or down, the locations it couldn't serve go to the next provider in the chain (MET Norway by default, no key needed). A provider that ran out of quota is skipped until the quota resets. The response names the provider used, and the app shows a note when a backup served the trip. See [Weather providers and API keys](#weather-providers-and-api-keys).
 - **Heatmap.** A grid is laid over the routes' corridor (6% of the longest route each side, 20 to 60 miles). Each cell gets 49 hourly risk scores on the same scale as the checkpoints, so a red patch means the same thing as a red checkpoint. The browser pre-renders the frames so the slider moves instantly.
 
 ## Architecture
@@ -100,6 +102,7 @@ flowchart LR
     Orchestrator --> Routing[routing.py] --> OSRM[(OSRM)]
     Orchestrator --> Geo[geocoding.py] --> Photon[(Photon / Nominatim)]
     Orchestrator --> Weather[weather.py] --> OM[(Open-Meteo)]
+    Weather -. failover .-> Backup[(MET Norway + keyed backups)]
     Orchestrator --> Core["Pure logic: checkpoints, hos, risk, scoring, recommend"]
     HeatAPI["POST /api/heatmap/"] --> HeatSvc[heatmap.py] --> Weather
   end
@@ -113,7 +116,7 @@ flowchart LR
 | Map | MapLibre GL with CARTO Dark Matter, Positron and Voyager styles, and Esri World Imagery | WebGL rendering and smooth pan and zoom, with no API key |
 | Backend | Django 5.2 + Django REST Framework | Stateless JSON API. No database needed |
 | Routing | OSRM (`router.project-osrm.org`) | Free and keyless. Returns alternatives and per-segment timings |
-| Weather | Open-Meteo hourly forecast | Free and keyless. Hourly wind, gusts, rain and snow, many locations per request |
+| Weather | Open-Meteo hourly forecast, failing over to MET Norway and optional keyed providers | Free and keyless. Hourly wind, gusts, rain and snow, many locations per request. Backups keep the app working when a quota runs out |
 | Geocoding | Photon for autocomplete, Nominatim as a fallback on submit | Free and keyless. Nominatim's policy forbids autocomplete, so suggestions never use it |
 
 **No API keys are needed.** Every provider is free and keyless. Their URLs can be changed with environment variables.
@@ -141,7 +144,9 @@ flowchart LR
 │   │   │   ├── geo.py               polyline and distance helpers (pure)
 │   │   │   ├── domain.py            dataclasses shared by every module
 │   │   │   ├── routing.py           OSRM client and 3-route selection
-│   │   │   ├── weather.py           Open-Meteo client: batching, caching, ETA to hour
+│   │   │   ├── weather.py           Open-Meteo client, provider failover, caching, ETA to hour
+│   │   │   ├── weather_fallbacks.py backup providers: MET Norway, WeatherAPI.com, Pirate Weather, ...
+│   │   │   ├── weather_series.py    the hourly forecast shape every provider is converted to
 │   │   │   ├── geocoding.py         Photon and Nominatim client
 │   │   │   ├── heatmap.py           corridor grid × 49 forecast hours
 │   │   │   └── http.py              shared HTTP session, retries, error mapping
@@ -275,6 +280,27 @@ Every error has the same shape:
 - **Three routes.** OSRM often returns only 1 or 2 alternatives. The API then asks for routes through via points offset from the direct line, and falls back to combining legs of existing routes. A candidate is kept only if it is a real road route, at most 35% slower than the fastest, less than 80% shared with any other route, and free of U-turn spurs. The app never invents geometry.
 - **Simulated storm.** On a calm day every route is Low and the answer is simply the fastest route. The storm switch places a labelled synthetic storm on the fastest route at the moment the truck would reach it, so you can watch the rules, the ranking and the heatmap react. It is off by default and marked in the UI and in the API response.
 
+## Weather providers and API keys
+
+Out of the box the app needs no keys: Open-Meteo first, then MET Norway. Open-Meteo's free tier has no API keys at all. Its limits (600 calls a minute, 5,000 an hour, 10,000 a day) apply per server IP, so extra Open-Meteo keys would not help. What keeps the app running is a chain of different providers.
+
+Providers are tried in the order of `WEATHER_PROVIDERS`. Each one only gets the locations the previous ones couldn't serve. A provider that answers with a rate limit is skipped until that limit resets (midnight UTC for a daily limit, the next hour for an hourly one, a minute otherwise). A provider that needs a key is skipped while its key is empty.
+
+| Provider (id) | Key variable | Free plan | Notes |
+|---|---|---|---|
+| Open-Meteo (`open-meteo`) | `OPEN_METEO_API_KEY` (optional, paid plan) | Keyless, 10,000 calls a day per IP | 100 locations per request. With a key it uses the paid API |
+| WeatherAPI.com (`weatherapi`) | `WEATHERAPI_KEY` | Free key, 3-day forecast | Explicit snowfall |
+| Pirate Weather (`pirate-weather`) | `PIRATE_WEATHER_API_KEY` | Free key, monthly call allowance | 7 days hourly, precipitation type |
+| Visual Crossing (`visual-crossing`) | `VISUAL_CROSSING_API_KEY` | Free key, daily record allowance | 15 days hourly, explicit snowfall |
+| OpenWeatherMap (`openweathermap`) | `OPENWEATHERMAP_API_KEY` | One Call 3.0 subscription | 48 hours only, longer trips pass to the next provider |
+| MET Norway (`met-norway`) | none | Keyless, global | Hourly for about 2.5 days, then 6-hourly. Rain and snow split by its weather symbol |
+
+Default order: `open-meteo,weatherapi,pirate-weather,visual-crossing,openweathermap,met-norway`.
+
+To add keys on Railway (or any host), open the service's **Variables** and add the key variables you have, for example `WEATHERAPI_KEY`. Railway redeploys with them. Keys are read only from environment variables, never stored in the repo, and replaced by `***` in logs. Locally, put them in a `.env` file at the repo root (see `.env.example`), which git ignores.
+
+All providers are converted to the same units and hour convention before the risk rules run, so a checkpoint is classified the same way whichever provider served it. Backup providers take one location per request, so a heatmap from a backup takes a few seconds longer.
+
 ## Run locally
 
 Requirements: Python 3.10+ and Node 20+ (22 recommended).
@@ -340,5 +366,6 @@ docker run --rm -p 8000:8000 -e DJANGO_SECRET_KEY=change-me weather-aware-truck-
 
 - The public OSRM server uses a car profile. Truck restrictions (low bridges, hazmat, weight limits) aren't modelled. Truck speed is approximated with the 65 mph cap.
 - Forecast accuracy drops after about 48 hours. The app warns when departure is that far out.
-- Open-Meteo's free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day per IP, and each location counts as one call. A heatmap uses a few hundred. Results are cached (weather 30 minutes, routes 6 hours, geocoding 24 hours) and each client is rate limited. When the quota runs out the app says which limit was hit and when it resets.
+- Open-Meteo's free tier allows 600 calls a minute, 5,000 an hour and 10,000 a day per IP, and each location counts as one call. A heatmap uses a few hundred. Results are cached (weather 30 minutes, routes 6 hours, geocoding 24 hours) and each client is rate limited. When Open-Meteo's quota runs out, the backup providers take over. If every provider fails, the app says which limit was hit and when it resets.
+- Backup providers differ slightly from Open-Meteo. MET Norway reports one precipitation amount, so rain and snow are split by its weather symbol, and its forecasts step every 6 hours after about 2.5 days.
 - Caches are kept in memory per process, so the server runs one worker with 8 threads. A multi-instance deploy would use Redis.
