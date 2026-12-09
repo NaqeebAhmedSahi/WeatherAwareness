@@ -30,4 +30,19 @@ describe('ResultBanners storm notice', () => {
       'Storm 3 on Route C',
     ]);
   });
+
+  it('says "every route crosses No Travel" once, not twice', () => {
+    const warning = 'Every route crosses No Travel conditions. Consider delaying departure.';
+    render(
+      <ResultBanners
+        result={{
+          ...result,
+          recommendation: { ...result.recommendation, all_routes_no_travel: true },
+          warnings: [warning, 'Departure is more than 48 h away.'],
+        }}
+      />,
+    );
+    expect(screen.getAllByText(/Every route crosses No Travel/)).toHaveLength(1);
+    expect(screen.getByText('Departure is more than 48 h away.')).toBeInTheDocument();
+  });
 });

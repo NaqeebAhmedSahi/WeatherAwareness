@@ -15,6 +15,9 @@ import { RISK_COLOR } from '../../lib/risk';
 import type { BasemapId } from '../../store/usePrefsStore';
 
 /** Whether a basemap reads as dark or light; route/checkpoint colours are tuned per tone. */
+
+/** Storm ring opacity = base + perIntensity × intensity; its badge fades on the same scale. */
+export const STORM_RING_OPACITY = { base: 0.2, perIntensity: 0.6 } as const;
 export type MapTone = 'dark' | 'light';
 
 const SATELLITE_STYLE: StyleSpecification = {
@@ -196,7 +199,7 @@ export function installLayers(map: MapLibreMap, tone: MapTone = 'dark'): void {
       'line-color': color.stormRing,
       'line-width': 1.4,
       'line-dasharray': [2, 2],
-      'line-opacity': ['+', 0.2, ['*', ['get', 'intensity'], 0.6]],
+      'line-opacity': ['+', STORM_RING_OPACITY.base, ['*', ['get', 'intensity'], STORM_RING_OPACITY.perIntensity]],
     },
   });
 

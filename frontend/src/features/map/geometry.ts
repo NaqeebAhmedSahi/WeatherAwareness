@@ -275,3 +275,27 @@ export function circleRing(center: LngLat, radiusMi: number, steps = 72): LngLat
   for (let i = 0; i <= steps; i += 1) ring.push(destinationPoint(center, (360 * i) / steps, radiusMi));
   return ring;
 }
+
+/** Compass bearings a label on a circle's edge may take, north first (it wins ties). */
+export const EDGE_BEARINGS = [0, 45, 90, 135, 180, 225, 270, 315] as const;
+export type EdgeBearing = (typeof EDGE_BEARINGS)[number];
+
+/** A label on a circle's edge hangs outside it: its middle is about this far out, in radii. */
+const EDGE_LABEL_REACH = 1.3;
+
+/**
+ * A circle's sides, best first for a label just outside its edge: farthest from every line, so
+ * clear of the routes and of the truck and route labels that sit on them. Ties keep north first.
+ */
+export function rankedEdgeBearings(center: LngLat, radiusMi: number, lines: readonly (readonly LngLat[])[]): EdgeBearing[] {
+  const drawn = lines.filter((l) => l.length > 0);
+  const gap = (bearing: EdgeBearing) => {
+    const spot = destinationPoint(center, bearing, radiusMi * EDGE_LABEL_REACH);
+    return Math.min(...drawn.map((l) => distanceToLineMi(spot, l)), Infinity);
+  };
+  const gaps = new Map(EDGE_BEARINGS.map((b) => [b, gap(b)]));
+  return [...EDGE_BEARINGS].sort((a, b) => gaps.get(b)! - gaps.get(a)!);
+}
+
+export const clearestEdgeBearing = (center: LngLat, radiusMi: number, lines: readonly (readonly LngLat[])[]): EdgeBearing =>
+  rankedEdgeBearings(center, radiusMi, lines)[0];

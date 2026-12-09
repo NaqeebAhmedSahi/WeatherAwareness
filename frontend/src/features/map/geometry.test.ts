@@ -1,19 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RISK_COLOR } from '../../lib/risk';
 import type { LngLat, RiskLevel, StormScenario } from '../../types/api';
-import {
-  circleRing,
-  destinationPoint,
-  distanceToLineMi,
-  gradientExpression,
-  haversineMi,
-  labelCandidates,
-  measureLine,
-  pointAtMile,
-  progressAtMile,
-  riskGradientStops,
-  stormStateAt,
-} from './geometry';
+import { circleRing, destinationPoint, distanceToLineMi, gradientExpression, haversineMi, labelCandidates, measureLine, pointAtMile, progressAtMile, riskGradientStops, stormStateAt, clearestEdgeBearing, rankedEdgeBearings } from './geometry';
 
 // A straight east-west line along 40°N, ~1° of longitude per vertex.
 const LINE: LngLat[] = [
@@ -185,5 +173,28 @@ describe('simulated storm', () => {
     expect(ring[0]).toEqual(ring[36]);
     for (const p of ring) expect(haversineMi([-100, 40], p)).toBeCloseTo(50, 3);
     expect(haversineMi([-100, 40], destinationPoint([-100, 40], 90, 100))).toBeCloseTo(100, 3);
+  });
+});
+
+describe('clearestEdgeBearing', () => {
+  const center: [number, number] = [-100, 40];
+  it('picks north when no route is near', () => {
+    expect(clearestEdgeBearing(center, 50, [])).toBe(0);
+  });
+  it('picks the side away from a route through the centre', () => {
+    const eastWest: [number, number][] = [[-103, 40], [-97, 40]];
+    expect([0, 180]).toContain(clearestEdgeBearing(center, 50, [eastWest]));
+    const throughNorth: [number, number][] = [[-103, 40.7], [-97, 40.7], [-100, 40], [-100, 41]];
+    expect(clearestEdgeBearing(center, 50, [eastWest, throughNorth])).toBe(180);
+  });
+});
+
+describe('rankedEdgeBearings', () => {
+  it('lists all eight sides once, best first', () => {
+    const eastWest: [number, number][] = [[-103, 40], [-97, 40]];
+    const ranked = rankedEdgeBearings([-100, 40], 50, [eastWest]);
+    expect([...ranked].sort((a, b) => a - b)).toEqual([0, 45, 90, 135, 180, 225, 270, 315]);
+    expect([0, 180]).toContain(ranked[0]); // away from the route
+    expect(ranked.slice(-2).sort((a, b) => a - b)).toEqual([90, 270]); // along the route: last
   });
 });

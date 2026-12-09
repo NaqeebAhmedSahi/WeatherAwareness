@@ -6,10 +6,16 @@ import type { AnalyzeResponse } from '../../types/api';
 import { stormsOf } from '../forecast/stormEncounter';
 import { stormTiming } from './stormTiming';
 
+const ALL_NO_TRAVEL_WARNING = /^Every route crosses No Travel/;
+
 /** Urgent → informational: all-routes-No-Travel, provider warnings, storm-demo disclosure. */
 export function ResultBanners({ result }: { result: AnalyzeResponse }) {
   const recommended = result.routes.find((r) => r.id === result.recommendation.route_id);
   const storms = stormsOf(result);
+  // The danger notice below already says every route crosses No Travel: skip the API's copy of it.
+  const warnings = result.recommendation.all_routes_no_travel
+    ? result.warnings.filter((w) => !ALL_NO_TRAVEL_WARNING.test(w))
+    : result.warnings;
   return (
     <>
       {result.recommendation.all_routes_no_travel && (
@@ -18,7 +24,7 @@ export function ResultBanners({ result }: { result: AnalyzeResponse }) {
           {recommended && ` ${recommended.name} is ranked first because it has the fewest No Travel miles.`}
         </Notice>
       )}
-      {result.warnings.map((warning) => (
+      {warnings.map((warning) => (
         <Notice key={warning} tone="warning" icon={<TriangleAlert />} title={warning} />
       ))}
       {storms.length === 1 && (
