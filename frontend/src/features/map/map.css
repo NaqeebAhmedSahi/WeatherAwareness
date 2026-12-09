@@ -1,0 +1,152 @@
+/* MapLibre chrome restyled to the app theme (night or day, via the --wx-* tokens). Scoped to .wx-map. */
+
+/* Keep bottom controls (attribution) above the forecast timeline and the phone bottom sheet. */
+.wx-map .maplibregl-ctrl-bottom-left,
+.wx-map .maplibregl-ctrl-bottom-right {
+  bottom: calc(var(--wx-bottom-inset, 0px) + var(--wx-sheet-cover, 0px));
+}
+
+.wx-map .maplibregl-ctrl-group {
+  background: var(--wx-glass);
+  border: 1px solid var(--color-line, #222c39);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px -10px var(--wx-shadow);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+.wx-map .maplibregl-ctrl-group button {
+  width: 32px;
+  height: 32px;
+}
+.wx-map .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--color-line, #222c39);
+}
+.wx-map .maplibregl-ctrl-group button:not(:disabled):hover {
+  background-color: var(--wx-hover);
+}
+.wx-map .maplibregl-ctrl-group button:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-accent-400, #f8b64c);
+}
+/* Built-in icons are dark SVGs: invert them to the ink colour at night. */
+.wx-map .maplibregl-ctrl-icon {
+  filter: var(--wx-ctrl-icon-filter);
+}
+
+/* Phones: pinch to zoom; keep only our compact toolbar so routes get the width. */
+@media (max-width: 639px) {
+  .wx-map .maplibregl-ctrl-group:has(.maplibregl-ctrl-zoom-in),
+  .wx-map .wx-ctrl-btn.wx-ctrl-btn--wide {
+    display: none;
+  }
+}
+
+/* Our React-rendered control buttons. */
+.wx-map .wx-ctrl-btn {
+  display: grid;
+  place-items: center;
+  color: var(--color-ink-muted, #94a3b6);
+}
+.wx-map .wx-ctrl-btn:not(:disabled):hover {
+  color: var(--color-ink, #e8eef5);
+}
+.wx-map .wx-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.wx-map .wx-ctrl-btn--on {
+  color: var(--color-accent-400, #f8b64c);
+}
+.wx-map .wx-ctrl-btn--on:not(:disabled):hover {
+  color: var(--color-accent-300, #ffd27a);
+}
+
+.wx-map .maplibregl-ctrl-attrib {
+  background: var(--wx-glass);
+  color: var(--color-ink-faint, #627387);
+  font-size: 10.5px;
+}
+.wx-map .maplibregl-ctrl-attrib a {
+  color: var(--color-ink-muted, #94a3b6);
+}
+.wx-map .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: var(--wx-glass);
+}
+.wx-map .maplibregl-ctrl-attrib-button {
+  filter: var(--wx-ctrl-icon-filter);
+  background-color: transparent;
+}
+
+/* Checkpoint popup. */
+.wx-map .wx-popup {
+  z-index: 20;
+}
+.wx-map .wx-popup .maplibregl-popup-content {
+  padding: 0;
+  background: var(--wx-glass-strong);
+  border: 1px solid var(--color-line-strong, #33414f);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px -12px var(--wx-shadow);
+  color: var(--color-ink, #e8eef5);
+  font-family: inherit;
+}
+.wx-map .wx-popup .maplibregl-popup-close-button {
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--color-ink-muted, #94a3b6);
+  font-size: 18px;
+  line-height: 22px;
+}
+.wx-map .wx-popup .maplibregl-popup-close-button:hover {
+  background: var(--wx-hover);
+  color: var(--color-ink, #e8eef5);
+}
+.wx-map .wx-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.wx-map .wx-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.wx-map .wx-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--color-line-strong, #33414f);
+}
+.wx-map .wx-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.wx-map .wx-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.wx-map .wx-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--color-line-strong, #33414f);
+}
+.wx-map .wx-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--color-line-strong, #33414f);
+}
+.wx-map .wx-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--color-line-strong, #33414f);
+}
+
+/* HTML markers. */
+.wx-map .wx-marker {
+  will-change: transform;
+}
+.wx-map .wx-pin-label {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--wx-glass);
+  color: var(--color-ink, #e8eef5);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px var(--wx-shadow);
+}
+
+/* Gentle pulse behind the truck (disabled by the global reduced-motion rule). */
+.wx-map .wx-truck-pulse {
+  background: rgb(245 165 36 / 0.45);
+  animation: wx-pulse 1.8s ease-out infinite;
+}
+@keyframes wx-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
