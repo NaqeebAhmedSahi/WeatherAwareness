@@ -255,6 +255,19 @@ class PlaceQuery:
 
 
 @dataclass(frozen=True)
+class WeatherChoice:
+    """The weather source picked in the app: ``"auto"`` or a provider id.
+
+    ``api_key`` is the user's own key for that provider, sent per request from their browser.
+    It is used for that provider's calls only and never stored, logged or echoed (it is
+    excluded from ``repr``; caches and cooldowns use a hash of it).
+    """
+
+    provider: str = "auto"
+    api_key: str = field(default="", repr=False)
+
+
+@dataclass(frozen=True)
 class TripRequest:
     origin: PlaceQuery
     destination: PlaceQuery
@@ -263,6 +276,7 @@ class TripRequest:
     sample_interval_mi: int  # 10 | 25 | 50
     apply_hos: bool = True
     scenario: ScenarioName = "live"
+    weather: WeatherChoice = WeatherChoice()
 
 
 @dataclass

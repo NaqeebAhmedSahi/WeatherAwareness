@@ -10,6 +10,7 @@ easier to check against the contract line by line.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -34,6 +35,7 @@ from trips.services.domain import (
     RiskSummary,
     StormScenario,
     TripRequest,
+    WeatherChoice,
     WeatherSample,
 )
 from trips.services.weather_codes import summarize
@@ -47,6 +49,11 @@ DEPARTURE_MAX_FUTURE = timedelta(days=7)
 MAX_HEATMAP_ROUTES = 3
 MAX_HEATMAP_POINTS = 5_000
 SOURCES = {"routing": "OSRM", "geocoding": "Photon (OpenStreetMap)", "weather": "Open-Meteo"}
+WEATHER_SOURCES = (weather.AUTO, *weather.PROVIDERS)
+# The user's own weather API key arrives in this header (never in the body or the URL).
+WEATHER_KEY_HEADER = "X-Weather-Api-Key"
+# Provider keys are letters, digits, "-" and "_". Anything else could change the URL it goes in.
+API_KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{8,128}")
 
 
 # =========================================================================== request fields
@@ -189,7 +196,55 @@ class PlaceQuerySerializer(serializers.Serializer):
         return PlaceQuery(label=data["label"], lat=lat, lng=lng)
 
 
-class AnalyzeRequestSerializer(serializers.Serializer):
+def weather_api_key(request: Any) -> dict[str, str]:
+    """Serializer context with the user's weather API key from the request header."""
+    return {"weather_api_key": request.headers.get(WEATHER_KEY_HEADER, "")}
+
+
+class WeatherSourceSerializer(serializers.Serializer):
+    """The weather source picked in the app, plus the user's key for it.
+
+    The key comes from the ``X-Weather-Api-Key`` header, passed in as
+    ``context["weather_api_key"]``. It is required when the picked provider needs one and the
+    server has none, and it is ignored for keyless providers.
+    """
+
+    weather_provider = serializers.ChoiceField(
+        choices=WEATHER_SOURCES, required=False, default=weather.AUTO
+    )
+
+    def validate(self, attrs: dict) -> dict:
+        attrs = super().validate(attrs)
+        provider = weather.PROVIDERS.get(attrs.get("weather_provider", weather.AUTO))
+        if provider is None or provider.key_setting is None:
+            return attrs
+        key = self._api_key()
+        if not key and not provider.key:
+            raise serializers.ValidationError(
+                {"weather_api_key": [f"Enter your {provider.label} API key."]}
+            )
+        if key and not API_KEY_PATTERN.fullmatch(key):
+            raise serializers.ValidationError(
+                {
+                    "weather_api_key": [
+                        "That doesn't look like an API key. Paste it exactly as the provider "
+                        "shows it."
+                    ]
+                }
+            )
+        return attrs
+
+    def weather_choice(self) -> WeatherChoice:
+        provider_id = self.validated_data.get("weather_provider", weather.AUTO)
+        provider = weather.PROVIDERS.get(provider_id)
+        needs_key = provider is not None and provider.key_setting is not None
+        return WeatherChoice(provider=provider_id, api_key=self._api_key() if needs_key else "")
+
+    def _api_key(self) -> str:
+        return str(self.context.get("weather_api_key") or "").strip()
+
+
+class AnalyzeRequestSerializer(WeatherSourceSerializer):
     origin = PlaceQuerySerializer()
     destination = PlaceQuerySerializer()
     departure_time = DepartureField()
@@ -208,6 +263,7 @@ class AnalyzeRequestSerializer(serializers.Serializer):
             sample_interval_mi=int(data["sample_interval_mi"]),
             apply_hos=bool(data["apply_hos"]),
             scenario=data["scenario"],
+            weather=self.weather_choice(),
         )
 
 
@@ -235,7 +291,7 @@ class StormScenarioSerializer(serializers.Serializer):
         )
 
 
-class HeatmapRequestSerializer(serializers.Serializer):
+class HeatmapRequestSerializer(WeatherSourceSerializer):
     routes = RoutesField()
     departure_time = DepartureField()
     load_lb = FiniteFloatField(min_value=MIN_LOAD_LB, max_value=MAX_LOAD_LB)
@@ -244,6 +300,10 @@ class HeatmapRequestSerializer(serializers.Serializer):
     def scenario_object(self) -> StormScenario | None:
         data = self.validated_data.get("scenario")
         return StormScenarioSerializer.to_scenario(data) if data else None
+
+
+class WeatherTestSerializer(WeatherSourceSerializer):
+    """``POST /api/weather/test/``: just the source (and the key header)."""
 
 
 class GeocodeQuerySerializer(serializers.Serializer):
@@ -420,6 +480,7 @@ def analyze_json(result: AnalyzeResult) -> dict:
             "sample_interval_mi": req.sample_interval_mi,
             "apply_hos": req.apply_hos,
             "scenario": req.scenario,
+            "weather_provider": req.weather.provider,
         },
         "routes": [route_json(r) for r in result.routes],
         "recommendation": recommendation_json(result.recommendation),
@@ -453,4 +514,17 @@ def heatmap_json(result: HeatmapResult) -> dict:
         "wind_mph": [[_r(v, 1) for v in row] for row in result.wind_mph],
         "rain_in_hr": [[_r(v, 2) for v in row] for row in result.rain_in_hr],
         "snow_in_hr": [[_r(v, 2) for v in row] for row in result.snow_in_hr],
+    }
+
+
+def weather_test_json(outcome: dict) -> dict:
+    return {
+        "ok": True,
+        "provider": outcome["provider"],
+        "sample": {
+            "time": iso_utc(outcome["time"]),
+            "wind_mph": outcome["wind_mph"],
+            "temperature_f": outcome["temperature_f"],
+            "summary": outcome["summary"],
+        },
     }

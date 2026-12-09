@@ -57,9 +57,12 @@ class PointProvider:
     id = ""
     label = ""
     key_setting: str | None = None
+    key_url = ""  # where to get a free key (shown in the app's weather source settings)
+    note = ""
 
     @property
     def key(self) -> str:
+        """The server's key from the environment ("" when unset or keyless)."""
         return getattr(settings, self.key_setting, "") if self.key_setting else ""
 
     def available(self) -> bool:
@@ -70,28 +73,41 @@ class PointProvider:
         return f"The backup weather service ({self.label})"
 
     def fetch(
-        self, keys: Sequence[GridKey], start_h: datetime, end_h: datetime
+        self,
+        keys: Sequence[GridKey],
+        start_h: datetime,
+        end_h: datetime,
+        *,
+        api_key: str = "",
+        chosen: bool = False,
     ) -> tuple[dict[GridKey, HourlySeries], WeatherUnavailable | None]:
-        """Series for as many of ``keys`` as the provider can give, plus the first error."""
+        """Series for as many of ``keys`` as the provider can give, plus the first error.
+
+        ``api_key`` is a key the user entered in the app, used instead of the server's.
+        ``chosen`` means the user picked this provider, so errors name it directly rather
+        than as a backup.
+        """
+        token = api_key or self.key
+        service = self.label if chosen else self.service
         found: dict[GridKey, HourlySeries] = {}
         errors: list[WeatherUnavailable] = []
         stop = threading.Event()
 
-        def one(key: GridKey) -> None:
+        def one(cell: GridKey) -> None:
             if stop.is_set():
                 return
-            lat, lng = key[0] * GRID_DEG, key[1] * GRID_DEG
+            lat, lng = cell[0] * GRID_DEG, cell[1] * GRID_DEG
             try:
-                url, params = self.request(lat, lng, start_h, end_h)
+                url, params = self.request(lat, lng, start_h, end_h, token)
                 data = get_json(
                     url,
                     params,
                     error_cls=WeatherUnavailable,
-                    service=self.service,
-                    secrets=(self.key,),
+                    service=service,
+                    secrets=(token,),
                 )
                 instants, precip = self.parse(data)
-                found[key] = build_series(instants, precip, start_h, end_h, self.label)
+                found[cell] = build_series(instants, precip, start_h, end_h, self.label)
             except WeatherUnavailable as exc:
                 errors.append(exc)
                 if exc.cooldown_s is not None:
@@ -100,9 +116,7 @@ class PointProvider:
                 logger.warning(
                     "%s gave an unusable forecast for %.2f,%.2f: %s", self.label, lat, lng, exc
                 )
-                errors.append(
-                    WeatherUnavailable(f"{self.service} couldn't cover this trip window.")
-                )
+                errors.append(WeatherUnavailable(f"{service} couldn't cover this trip window."))
 
         with ThreadPoolExecutor(max_workers=min(PARALLEL_REQUESTS, max(1, len(keys)))) as pool:
             list(pool.map(one, keys))
@@ -110,8 +124,9 @@ class PointProvider:
 
     # Subclasses fill these in.
     def request(
-        self, lat: float, lng: float, start_h: datetime, end_h: datetime
+        self, lat: float, lng: float, start_h: datetime, end_h: datetime, key: str
     ) -> tuple[str, dict]:
+        """``(url, params)`` for one location. ``key`` is the API key to send ("" if keyless)."""
         raise NotImplementedError
 
     def parse(self, data: Any) -> tuple[dict[int, Instant], dict[int, tuple[float, float]]]:
@@ -129,8 +144,9 @@ class MetNorway(PointProvider):
 
     id = "met-norway"
     label = "MET Norway"
+    note = "Free, no key. Hourly for about 2.5 days, then every 6 hours."
 
-    def request(self, lat, lng, start_h, end_h):
+    def request(self, lat, lng, start_h, end_h, key):
         base = settings.MET_NORWAY_BASE_URL.rstrip("/")
         return f"{base}/weatherapi/locationforecast/2.0/complete", {
             "lat": f"{lat:.4f}",
@@ -172,12 +188,14 @@ class WeatherApi(PointProvider):
     id = "weatherapi"
     label = "WeatherAPI.com"
     key_setting = "WEATHERAPI_KEY"
+    key_url = "https://www.weatherapi.com/signup.aspx"
+    note = "Free key. Hourly for 3 days, with snowfall."
 
-    def request(self, lat, lng, start_h, end_h):
+    def request(self, lat, lng, start_h, end_h, key):
         today = datetime.now(timezone.utc).date()
         days = min(max((end_h.date() - today).days + 2, 1), 14)
         return f"{settings.WEATHERAPI_BASE_URL.rstrip('/')}/v1/forecast.json", {
-            "key": self.key,
+            "key": key,
             "q": f"{lat:.4f},{lng:.4f}",
             "days": days,
             "aqi": "no",
@@ -213,10 +231,12 @@ class PirateWeather(PointProvider):
     id = "pirate-weather"
     label = "Pirate Weather"
     key_setting = "PIRATE_WEATHER_API_KEY"
+    key_url = "https://pirate-weather.apiable.io/"
+    note = "Free key. Hourly for 7 days, with precipitation type."
 
-    def request(self, lat, lng, start_h, end_h):
+    def request(self, lat, lng, start_h, end_h, key):
         base = settings.PIRATE_WEATHER_BASE_URL.rstrip("/")
-        return f"{base}/forecast/{self.key}/{lat:.4f},{lng:.4f}", {
+        return f"{base}/forecast/{key}/{lat:.4f},{lng:.4f}", {
             "units": "us",
             "exclude": "currently,minutely,daily,alerts,flags",
             "extend": "hourly",
@@ -258,8 +278,10 @@ class VisualCrossing(PointProvider):
     id = "visual-crossing"
     label = "Visual Crossing"
     key_setting = "VISUAL_CROSSING_API_KEY"
+    key_url = "https://www.visualcrossing.com/sign-up"
+    note = "Free key with a small daily quota. Hourly for 15 days."
 
-    def request(self, lat, lng, start_h, end_h):
+    def request(self, lat, lng, start_h, end_h, key):
         base = settings.VISUAL_CROSSING_BASE_URL.rstrip("/")
         first = (start_h - timedelta(days=1)).date().isoformat()
         last = (end_h + timedelta(days=1)).date().isoformat()
@@ -271,7 +293,7 @@ class VisualCrossing(PointProvider):
             "include": "hours",
             "contentType": "json",
             "elements": "datetimeEpoch,windspeed,windgust,precip,snow,temp,conditions",
-            "key": self.key,
+            "key": key,
         }
 
     def parse(self, data):
@@ -303,14 +325,16 @@ class OpenWeatherMap(PointProvider):
     id = "openweathermap"
     label = "OpenWeatherMap"
     key_setting = "OPENWEATHERMAP_API_KEY"
+    key_url = "https://home.openweathermap.org/users/sign_up"
+    note = "Key with the One Call 3.0 plan. Hourly for 48 hours."
 
-    def request(self, lat, lng, start_h, end_h):
+    def request(self, lat, lng, start_h, end_h, key):
         return f"{settings.OPENWEATHERMAP_BASE_URL.rstrip('/')}/data/3.0/onecall", {
             "lat": f"{lat:.4f}",
             "lon": f"{lng:.4f}",
             "exclude": "current,minutely,daily,alerts",
             "units": "imperial",
-            "appid": self.key,
+            "appid": key,
         }
 
     def parse(self, data):

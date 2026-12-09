@@ -5,6 +5,10 @@ set). When it is rate-limited or down, the locations it couldn't serve go to the
 provider in ``settings.WEATHER_PROVIDERS`` (see ``weather_fallbacks``), and a provider that
 hit a quota is skipped until that quota resets.
 
+The app can also pick a provider (``WeatherChoice``), optionally with the user's own key.
+That provider is asked first and the chain above backs it up. Caches and cooldowns for a
+user's key are kept apart from the server's, keyed by a hash of the key.
+
 Units are requested from the provider so nothing is converted downstream:
 
 * ``wind_speed_unit=mph`` — ``wind_speed_10m`` (sustained, used for risk) and
@@ -21,6 +25,7 @@ location's series is cached for 30 min, whichever provider it came from.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import time
@@ -32,13 +37,26 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import cache
 
-from .domain import LngLat, WeatherSample
+from .domain import LngLat, WeatherChoice, WeatherSample
 from .errors import WeatherUnavailable
 from .http import get_json
+from .weather_codes import summarize
 from .weather_fallbacks import FALLBACK_PROVIDERS
 from .weather_series import GRID_DEG, GridKey, HourlySeries
 
-__all__ = ["GRID_DEG", "GridKey", "HourlySeries", "fetch_hourly", "grid_key", "series_for"]
+__all__ = [
+    "AUTO",
+    "GRID_DEG",
+    "GridKey",
+    "HourlySeries",
+    "cache_scope",
+    "fetch_hourly",
+    "grid_key",
+    "provider_catalog",
+    "series_for",
+    "source_note",
+    "probe_provider",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +78,12 @@ HOURLY_VARIABLES = (
 )
 SERVICE = "The weather service (Open-Meteo)"
 COOLDOWN_KEY = "wx:cooldown:{provider}"
+# Why the provider picked in the app didn't serve a trip, so a cached result can still say so.
+WHY_KEY = "wx:why:{provider}"
+AUTO = "auto"
+AUTO_NOTE = "Open-Meteo first, then the backups when it is busy."
+# Where "Test key" asks for a forecast: central US, a few hours from now.
+TEST_POINT: LngLat = (-94.58, 39.10)
 
 
 def grid_key(point: LngLat) -> GridKey:
@@ -114,20 +138,25 @@ def series_for(series_by_key: dict[GridKey, HourlySeries], point: LngLat) -> Hou
 
 
 def fetch_hourly(
-    points: Iterable[LngLat], start: datetime, end: datetime
+    points: Iterable[LngLat],
+    start: datetime,
+    end: datetime,
+    choice: WeatherChoice | None = None,
 ) -> dict[GridKey, HourlySeries]:
     """Hourly series covering [start, end] (widened to whole hours) for every point.
 
-    Returns a mapping keyed by ``grid_key(point)``; look points up with ``series_for``.
-    Raises ``WeatherUnavailable`` if the provider fails.
+    ``choice`` is the source picked in the app (default: automatic). Returns a mapping keyed
+    by ``grid_key(point)``; look points up with ``series_for``. Raises ``WeatherUnavailable``
+    if every provider fails.
     """
     started = time.perf_counter()
+    choice = choice or WeatherChoice()
     start_h, end_h = _window(start, end)
     points = list(points)
     keys = list(dict.fromkeys(grid_key(p) for p in points))
-    cache_keys = {
-        k: f"wx:v2:{k[0]}:{k[1]}:{int(start_h.timestamp())}:{int(end_h.timestamp())}" for k in keys
-    }
+    scope = cache_scope(choice)
+    window = f"{int(start_h.timestamp())}:{int(end_h.timestamp())}"
+    cache_keys = {k: f"wx:v3:{scope}:{k[0]}:{k[1]}:{window}" for k in keys}
 
     found = cache.get_many(list(cache_keys.values()))
     result = {k: found[ck] for k, ck in cache_keys.items() if ck in found}
@@ -135,8 +164,10 @@ def fetch_hourly(
 
     sources: list[str] = []
     if missing:
-        fresh, sources = _fetch_with_failover(missing, start_h, end_h)
+        fresh, sources, chosen_error = _fetch_with_failover(missing, start_h, end_h, choice)
         cache.set_many({cache_keys[k]: s for k, s in fresh.items()}, CACHE_TTL_S)
+        if chosen_error is not None:
+            cache.set(WHY_KEY.format(provider=scope), chosen_error.message, CACHE_TTL_S)
         result.update(fresh)
 
     logger.info(
@@ -153,23 +184,117 @@ def fetch_hourly(
     return result
 
 
-def sources_of(series_by_key: dict[GridKey, HourlySeries]) -> list[str]:
-    """Provider labels behind ``series_by_key``, Open-Meteo first."""
+def sources_of(
+    series_by_key: dict[GridKey, HourlySeries], choice: WeatherChoice | None = None
+) -> list[str]:
+    """Provider labels behind ``series_by_key``: the chosen provider (or Open-Meteo) first."""
+    picked = PROVIDERS.get(choice.provider) if choice else None
+    first = (picked or OPEN_METEO).label
     labels = {s.source for s in series_by_key.values()}
-    return sorted(labels, key=lambda label: (label != OPEN_METEO.label, label))
+    return sorted(labels, key=lambda label: (label != first, label))
+
+
+def source_note(choice: WeatherChoice | None, sources: Sequence[str]) -> str | None:
+    """A warning for the trip when forecasts didn't all come from the expected provider."""
+    picked = PROVIDERS.get(choice.provider) if choice else None
+    if picked is None:
+        backups = [label for label in sources if label != OPEN_METEO.label]
+        if not backups:
+            return None
+        return f"Open-Meteo is busy right now, so forecasts came from {' and '.join(backups)}."
+    others = [label for label in sources if label != picked.label]
+    if not others:
+        return None
+    why = cache.get(WHY_KEY.format(provider=cache_scope(choice))) or (
+        f"{picked.label} couldn't serve this trip."
+    )
+    if picked.label in sources:
+        return f"{why} {picked.label} covered part of it and {' and '.join(others)} the rest."
+    return f"{why} Forecasts came from {' and '.join(others)} instead."
+
+
+def provider_catalog() -> list[dict[str, Any]]:
+    """The weather sources the app offers, for its settings screen."""
+    entries: list[dict[str, Any]] = [
+        {
+            "id": AUTO,
+            "label": "Automatic",
+            "needs_key": False,
+            "server_key": False,
+            "key_url": "",
+            "note": AUTO_NOTE,
+        }
+    ]
+    for provider in PROVIDERS.values():
+        needs_key = provider.key_setting is not None
+        entries.append(
+            {
+                "id": provider.id,
+                "label": provider.label,
+                "needs_key": needs_key,
+                "server_key": needs_key and bool(provider.key),
+                "key_url": provider.key_url,
+                "note": provider.note,
+            }
+        )
+    return entries
+
+
+def probe_provider(choice: WeatherChoice) -> dict[str, Any]:
+    """Ask the chosen source for a few hours of forecast at ``TEST_POINT``, bypassing caches
+    and cooldowns, so the app can check a key before using it. Raises ``WeatherUnavailable``
+    with the provider's own reason (e.g. a rejected key)."""
+    now = datetime.now(timezone.utc)
+    start_h, end_h = _window(now, now + timedelta(hours=3))
+    key = grid_key(TEST_POINT)
+    picked = PROVIDERS.get(choice.provider)
+    if picked is None:
+        series_by_key, used, _ = _fetch_with_failover([key], start_h, end_h, choice)
+        label = " + ".join(used)
+    else:
+        got, error = picked.fetch(
+            [key], start_h, end_h, api_key=_user_key(picked, choice), chosen=True
+        )
+        if key not in got:
+            raise error or WeatherUnavailable()
+        series_by_key, label = got, picked.label
+    series = series_by_key[key]
+    i = series.index_at(now)
+    sample = at_report_precision(series.sample(i))
+    return {
+        "provider": label,
+        "time": series.time_at(i),
+        "wind_mph": sample.wind_mph,
+        "temperature_f": sample.temperature_f,
+        "summary": summarize(sample),
+    }
 
 
 class OpenMeteo:
-    """The primary provider: up to 100 locations per request, 4 requests in flight."""
+    """The primary provider: up to 100 locations per request, 4 requests in flight. Keyless
+    for users (a paid key can only be set on the server, ``OPEN_METEO_API_KEY``)."""
 
     id = "open-meteo"
     label = "Open-Meteo"
+    key_setting = None
+    key_url = ""
+    note = "Free, no key. Hourly for 16 days. The default source."
+
+    @property
+    def key(self) -> str:
+        return ""
 
     def available(self) -> bool:
         return True
 
     def fetch(
-        self, keys: Sequence[GridKey], start_h: datetime, end_h: datetime
+        self,
+        keys: Sequence[GridKey],
+        start_h: datetime,
+        end_h: datetime,
+        *,
+        api_key: str = "",
+        chosen: bool = False,
     ) -> tuple[dict[GridKey, HourlySeries], WeatherUnavailable | None]:
         batches = [keys[i : i + BATCH_SIZE] for i in range(0, len(keys), BATCH_SIZE)]
 
@@ -207,31 +332,50 @@ def configured_providers() -> list:
 
 
 def _fetch_with_failover(
-    keys: Sequence[GridKey], start_h: datetime, end_h: datetime
-) -> tuple[dict[GridKey, HourlySeries], list[str]]:
+    keys: Sequence[GridKey], start_h: datetime, end_h: datetime, choice: WeatherChoice
+) -> tuple[dict[GridKey, HourlySeries], list[str], WeatherUnavailable | None]:
     """Fetch ``keys`` from the first provider that can serve them; locations a provider
-    misses go to the next one. Raises the first provider's error if any are left over."""
+    misses go to the next one. The provider picked in the app goes first, with the user's
+    key. Returns ``(found, provider labels used, the picked provider's error)`` and raises
+    the first error if any locations are left over."""
+    picked = PROVIDERS.get(choice.provider)
+    chain = configured_providers()
+    if picked is not None:
+        chain = [picked, *(p for p in chain if p is not picked)]
     remaining = list(keys)
     found: dict[GridKey, HourlySeries] = {}
     used: list[str] = []
     first_error: WeatherUnavailable | None = None
+    chosen_error: WeatherUnavailable | None = None
     tried = 0
-    for provider in configured_providers():
+    for provider in chain:
         if not remaining:
             break
-        if cache.get(COOLDOWN_KEY.format(provider=provider.id)):
+        chosen = provider is picked
+        user_key = _user_key(provider, choice) if chosen else ""
+        if not (user_key or provider.available()):
+            continue
+        cooldown_key = COOLDOWN_KEY.format(provider=_cooldown_scope(provider, user_key))
+        resting = cache.get(cooldown_key)
+        if resting:
             logger.info("weather: skipping %s (cooling down after a failure)", provider.label)
+            if isinstance(resting, str):
+                skipped = WeatherUnavailable(resting)
+                first_error = first_error or skipped
+                chosen_error = chosen_error or (skipped if chosen else None)
             continue
         tried += 1
-        got, error = provider.fetch(remaining, start_h, end_h)
+        got, error = provider.fetch(remaining, start_h, end_h, api_key=user_key, chosen=chosen)
         if got:
             found.update(got)
             used.append(provider.label)
             remaining = [k for k in remaining if k not in got]
         if error is not None:
             first_error = first_error or error
+            if chosen:
+                chosen_error = error
             if error.cooldown_s:
-                cache.set(COOLDOWN_KEY.format(provider=provider.id), True, error.cooldown_s)
+                cache.set(cooldown_key, error.message, error.cooldown_s)
             logger.warning(
                 "weather: %s served %d of %d location(s): %s",
                 provider.label,
@@ -247,7 +391,32 @@ def _fetch_with_failover(
                 f"{first_error.message} The backup weather services couldn't help either."
             )
         raise first_error
-    return found, used
+    return found, used, chosen_error
+
+
+def _user_key(provider, choice: WeatherChoice) -> str:
+    """The user's key, for a provider that takes one."""
+    return choice.api_key if provider.key_setting else ""
+
+
+def _key_tag(api_key: str) -> str:
+    """Short, one-way tag of a user's key, to keep its caches and cooldowns separate."""
+    return hashlib.sha256(api_key.encode()).hexdigest()[:16]
+
+
+def cache_scope(choice: WeatherChoice) -> str:
+    """Cache scope for a choice: ``auto``, a provider id, or a provider id plus key tag."""
+    picked = PROVIDERS.get(choice.provider)
+    if picked is None:
+        return AUTO
+    user_key = _user_key(picked, choice)
+    return f"{picked.id}:{_key_tag(user_key)}" if user_key else picked.id
+
+
+def _cooldown_scope(provider, user_key: str) -> str:
+    """A user's key is rate-limited or rejected on its own; the server's key and keyless
+    providers (limited per server IP) share one cooldown."""
+    return f"{provider.id}:{_key_tag(user_key)}" if user_key else provider.id
 
 
 # --------------------------------------------------------------------------- internals

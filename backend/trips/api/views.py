@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from trips.services import geocoding
+from trips.services import geocoding, weather
 from trips.services.analyze import analyze_trip
 from trips.services.heatmap import build_heatmap
 
@@ -20,10 +20,13 @@ from .serializers import (
     AnalyzeRequestSerializer,
     GeocodeQuerySerializer,
     HeatmapRequestSerializer,
+    WeatherTestSerializer,
     analyze_json,
     heatmap_json,
     iso_utc,
     place_json,
+    weather_api_key,
+    weather_test_json,
 )
 
 API_VERSION = "1.0.0"
@@ -42,6 +45,10 @@ class HeatmapThrottle(AnonRateThrottle):
 
 class GeocodeThrottle(AnonRateThrottle):
     scope = "geocode"
+
+
+class WeatherTestThrottle(AnonRateThrottle):
+    scope = "weather_test"
 
 
 def health_payload() -> dict[str, str]:
@@ -67,7 +74,7 @@ class AnalyzeView(APIView):
     throttle_classes = [AnalyzeThrottle]
 
     def post(self, request: Request) -> Response:
-        payload = AnalyzeRequestSerializer(data=request.data)
+        payload = AnalyzeRequestSerializer(data=request.data, context=weather_api_key(request))
         payload.is_valid(raise_exception=True)
         result = analyze_trip(payload.to_trip_request())
         return Response(analyze_json(result))
@@ -77,7 +84,7 @@ class HeatmapView(APIView):
     throttle_classes = [HeatmapThrottle]
 
     def post(self, request: Request) -> Response:
-        payload = HeatmapRequestSerializer(data=request.data)
+        payload = HeatmapRequestSerializer(data=request.data, context=weather_api_key(request))
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
         result = build_heatmap(
@@ -85,8 +92,27 @@ class HeatmapView(APIView):
             data["departure_time"],
             float(data["load_lb"]),
             payload.scenario_object(),
+            payload.weather_choice(),
         )
         return Response(heatmap_json(result))
+
+
+class WeatherProvidersView(APIView):
+    """The weather sources the app can pick from, and which ones need the user's key."""
+
+    def get(self, request: Request) -> Response:
+        return Response({"default": weather.AUTO, "providers": weather.provider_catalog()})
+
+
+class WeatherTestView(APIView):
+    """One small forecast from the picked source, to check a key before saving it."""
+
+    throttle_classes = [WeatherTestThrottle]
+
+    def post(self, request: Request) -> Response:
+        payload = WeatherTestSerializer(data=request.data, context=weather_api_key(request))
+        payload.is_valid(raise_exception=True)
+        return Response(weather_test_json(weather.probe_provider(payload.weather_choice())))
 
 
 class ApiNotFoundView(APIView):

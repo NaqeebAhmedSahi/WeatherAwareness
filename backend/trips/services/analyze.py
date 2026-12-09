@@ -81,7 +81,10 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
     window_start = departure.replace(minute=0, second=0, microsecond=0) - WEATHER_MARGIN
     window_end = max(departure + timedelta(seconds=p.total_s) for p in plans) + WEATHER_MARGIN
     series = weather.fetch_hourly(
-        [(loc.lng, loc.lat) for plan in plans for loc in plan.locations], window_start, window_end
+        [(loc.lng, loc.lat) for plan in plans for loc in plan.locations],
+        window_start,
+        window_end,
+        req.weather,
     )
     timer.mark("weather")
 
@@ -100,12 +103,10 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
         )
     if recommendation.all_routes_no_travel:
         warnings.append("Every route crosses No Travel conditions. Consider delaying departure.")
-    weather_sources = weather.sources_of(series)
-    backups = [label for label in weather_sources if label != weather.OPEN_METEO.label]
-    if backups:
-        warnings.append(
-            f"Open-Meteo is busy right now, so forecasts came from {' and '.join(backups)}."
-        )
+    weather_sources = weather.sources_of(series, req.weather)
+    note = weather.source_note(req.weather, weather_sources)
+    if note:
+        warnings.append(note)
 
     logger.info(
         "analyze %s → %s (%d route(s), %d checkpoints, every %d mi): %s",

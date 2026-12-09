@@ -1,4 +1,5 @@
-"""Shared HTTP client for the keyless public providers (OSRM, Open-Meteo, Photon, Nominatim).
+"""Shared HTTP client for every upstream provider (OSRM, Open-Meteo and the backup weather
+services, Photon, Nominatim).
 
 One ``requests.Session`` (connection pooling, identifying User-Agent) with a polite urllib3
 retry policy: GET only, at most 2 retries on 429/502/503/504 with exponential backoff, and
@@ -31,6 +32,8 @@ MAX_RETRY_AFTER_S = 5.0
 # How long to stop calling a provider after it timed out, refused the connection or failed.
 OUTAGE_COOLDOWN_S = 60.0
 MINUTE_LIMIT_COOLDOWN_S = 60.0
+# Statuses a keyed provider answers with when the key is wrong, expired or not on the plan.
+KEY_REJECTED_STATUSES = (401, 402, 403)
 
 
 class _CappedRetry(Retry):
@@ -148,8 +151,14 @@ def get_json(
             safe(response.text[:300]),
         )
         # 401/403 (bad or expired key) and 5xx are provider-wide, other 4xx are about this call.
-        provider_wide = status >= 500 or status in (401, 402, 403)
-        raise error_cls(cooldown_s=OUTAGE_COOLDOWN_S if provider_wide else None)
+        provider_wide = status >= 500 or status in KEY_REJECTED_STATUSES
+        message = None
+        if status in KEY_REJECTED_STATUSES and any(secrets):
+            message = (
+                f"{service} rejected the API key. Check the key and that your plan "
+                "includes this API."
+            )
+        raise error_cls(message, cooldown_s=OUTAGE_COOLDOWN_S if provider_wide else None)
 
     try:
         return response.json()

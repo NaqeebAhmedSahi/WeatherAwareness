@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from django.core.cache import cache
 
 from . import geo, risk, weather
-from .domain import HeatmapGrid, HeatmapResult, LngLat, StormScenario
+from .domain import HeatmapGrid, HeatmapResult, LngLat, StormScenario, WeatherChoice
 from .scenario import apply_storm, storm_intensity
 
 logger = logging.getLogger(__name__)
@@ -52,9 +52,10 @@ def build_heatmap(
     departure: datetime,
     load_lb: float,
     scenario: StormScenario | None = None,
+    choice: WeatherChoice | None = None,
 ) -> HeatmapResult:
     start = departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    key = _cache_key(routes, start, load_lb, scenario)
+    key = _cache_key(routes, start, load_lb, scenario, choice)
     cached = cache.get(key)
     if cached is not None:
         logger.info("heatmap: cache hit")
@@ -66,7 +67,9 @@ def build_heatmap(
     t_grid = time.perf_counter()
 
     centers = [grid.cell_center(row, col) for row, col in cells]  # (lat, lng)
-    series_by_key = weather.fetch_hourly([(lng, lat) for lat, lng in centers], times[0], times[-1])
+    series_by_key = weather.fetch_hourly(
+        [(lng, lat) for lat, lng in centers], times[0], times[-1], choice
+    )
     t_weather = time.perf_counter()
 
     score, wind, rain, snow = _cell_values(centers, series_by_key, times, load_lb, scenario)
@@ -247,8 +250,10 @@ def _cache_key(
     start: datetime,
     load_lb: float,
     scenario: StormScenario | None,
+    choice: WeatherChoice | None = None,
 ) -> str:
     payload = {
+        "weather": weather.cache_scope(choice or WeatherChoice()),
         "routes": [[(round(lng, 4), round(lat, 4)) for lng, lat in r] for r in routes],
         "start": start.isoformat(),
         "load": load_lb,  # exact: the load rules are strict (> 30,000 lb), so no rounding
@@ -265,4 +270,4 @@ def _cache_key(
         ],
     }
     digest = hashlib.sha1(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
-    return f"heatmap:v1:{digest}"
+    return f"heatmap:v2:{digest}"

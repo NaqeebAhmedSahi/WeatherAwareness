@@ -175,6 +175,15 @@ ANALYZE = {
         "sample_interval_mi": Enum(10, 25, 50),
         "apply_hos": bool,
         "scenario": Enum("live", "storm_demo"),
+        "weather_provider": Enum(
+            "auto",
+            "open-meteo",
+            "met-norway",
+            "weatherapi",
+            "pirate-weather",
+            "visual-crossing",
+            "openweathermap",
+        ),
     },
     "routes": ListOf(ROUTE),
     "recommendation": {

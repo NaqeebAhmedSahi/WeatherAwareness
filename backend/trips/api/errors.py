@@ -38,6 +38,8 @@ FIELD_LABELS = {
     "sample_interval_mi": "Sample interval",
     "apply_hos": "Hours-of-service option",
     "scenario": "Scenario",
+    "weather_provider": "Weather source",
+    "weather_api_key": "Weather API key",
     "routes": "Routes",
     "q": "Search text",
     "limit": "Limit",

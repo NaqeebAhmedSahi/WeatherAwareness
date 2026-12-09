@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -127,12 +128,15 @@ REST_FRAMEWORK = {
         "analyze": os.environ.get("THROTTLE_ANALYZE", "30/min"),
         "heatmap": os.environ.get("THROTTLE_HEATMAP", "30/min"),
         "geocode": os.environ.get("THROTTLE_GEOCODE", "120/min"),
+        "weather_test": os.environ.get("THROTTLE_WEATHER_TEST", "10/min"),
     },
 }
 
 CORS_ALLOWED_ORIGINS = env_list(
     "CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 )
+# The app sends a user's own weather API key in this header (see trips.api.serializers).
+CORS_ALLOW_HEADERS = (*default_headers, "x-weather-api-key")
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
