@@ -11,7 +11,7 @@ const heatmapBody = (weather_provider: string): HeatmapRequest => ({
   routes: [[[-104.98, 39.74], [-111.89, 40.76]]],
   departure_time: trip.departure_time,
   load_lb: trip.load_lb,
-  scenario: null,
+  storms: [],
   weather_provider,
 });
 

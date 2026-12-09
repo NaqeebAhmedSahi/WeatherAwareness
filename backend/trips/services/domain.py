@@ -243,6 +243,8 @@ class StormScenario:
         "departure meets less of it."
     )
     type: Literal["storm_demo"] = "storm_demo"
+    route_id: str | None = None  # the route the storm was placed on (analyze); None when unknown
+    route_mile: float | None = None  # how far along that route its centre sits
 
 
 # --------------------------------------------------------------------------- request / response
@@ -278,6 +280,7 @@ class TripRequest:
     apply_hos: bool = True
     scenario: ScenarioName = "live"
     weather: WeatherChoice = WeatherChoice()
+    storm_count: int = 1  # simulated storms when scenario is "storm_demo" (1 to MAX_STORMS)
 
 
 @dataclass
@@ -289,9 +292,14 @@ class AnalyzeResult:
     routes: list[AnalyzedRoute]
     recommendation: Recommendation
     warnings: list[str] = field(default_factory=list)
-    scenario: StormScenario | None = None
+    storms: list[StormScenario] = field(default_factory=list)  # simulated, first on the fastest
     generated_at: datetime | None = None
     weather_sources: list[str] = field(default_factory=list)  # provider labels, primary first
+
+    @property
+    def scenario(self) -> StormScenario | None:
+        """The first simulated storm (the response's single-storm ``scenario`` field)."""
+        return self.storms[0] if self.storms else None
 
 
 @dataclass(frozen=True)

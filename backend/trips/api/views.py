@@ -91,7 +91,7 @@ class HeatmapView(APIView):
             data["routes"],
             data["departure_time"],
             float(data["load_lb"]),
-            payload.scenario_object(),
+            payload.storm_objects(),
             payload.weather_choice(),
         )
         return Response(heatmap_json(result))

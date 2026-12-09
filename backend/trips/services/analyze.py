@@ -12,7 +12,7 @@ import logging
 import math
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from django.conf import settings
@@ -31,7 +31,7 @@ from .domain import (
     TripRequest,
 )
 from .errors import SameLocation
-from .scenario import apply_storm, build_storm_scenario, storm_intensity
+from .scenario import apply_storm, build_storm_scenario, strongest_intensity
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,11 @@ WEATHER_MARGIN = timedelta(hours=1)
 RELIABLE_FORECAST = timedelta(hours=48)
 # The simulated storm is timed for a truck leaving now, rounded up like the form's default.
 STORM_CLOCK_STEP = timedelta(minutes=15)
+# Where along a route a storm may be centred, as shares of its length, in order of preference:
+# the midpoint first, then points that keep the storm apart from the ones already placed.
+STORM_POINTS = (0.5, 0.3, 0.7, 0.2, 0.8)
+# Two storm centres closer than this many radii read as one storm on the map.
+STORM_SEPARATION_RADII = 1.6
 
 
 @dataclass
@@ -94,9 +99,13 @@ def analyze_trip(req: TripRequest, now: datetime | None = None) -> AnalyzeResult
     )
     timer.mark("weather")
 
-    storm = _storm_scenario(plans, storm_clock(now)) if req.scenario == "storm_demo" else None
+    storms = (
+        _storm_scenarios(plans, storm_clock(now), req.storm_count)
+        if req.scenario == "storm_demo"
+        else []
+    )
     routes = [
-        _analyze_route(ROUTE_IDS[i], plan, series, req.load_lb, departure, storm)
+        _analyze_route(ROUTE_IDS[i], plan, series, req.load_lb, departure, storms)
         for i, plan in enumerate(plans)
     ]
     recommendation = recommend.build_recommendation(routes)
@@ -131,7 +140,7 @@ def analyze_trip(req: TripRequest, now: datetime | None = None) -> AnalyzeResult
         routes=routes,
         recommendation=recommendation,
         warnings=warnings,
-        scenario=storm,
+        storms=storms,
         generated_at=datetime.now(timezone.utc),
         weather_sources=weather_sources,
     )
@@ -174,19 +183,64 @@ def storm_clock(now: datetime) -> datetime:
     return datetime.fromtimestamp(math.ceil(now.timestamp() / step) * step, tz=timezone.utc)
 
 
-def _storm_scenario(plans: list[_RoutePlan], timed_for: datetime) -> StormScenario:
-    """Simulated storm centred on the fastest route's halfway point, peaking when a truck
-    leaving at ``timed_for`` would get there."""
-    fastest = min(plans, key=lambda p: p.total_s)
-    miles = [p.mile for p in fastest.timeline]
-    halfway = fastest.distance_mi / 2
-    (center,) = geo.points_at_miles(fastest.geometry.coordinates, miles, [halfway])
-    ((j, t),) = geo.locate_along(miles, [halfway])
-    seconds = fastest.timeline[j].drive_seconds
+def _storm_scenarios(
+    plans: list[_RoutePlan], timed_for: datetime, count: int
+) -> list[StormScenario]:
+    """``count`` simulated storms, each peaking when a truck leaving at ``timed_for`` reaches it.
+
+    Storm 1 sits on the fastest route's midpoint. Each further storm goes on the next fastest
+    route, at the first of ``STORM_POINTS`` that keeps it clear of the storms already placed
+    (or the clearest one), so every storm shows as its own circle. With fewer routes than
+    storms, the extra storms go on the fastest route.
+    """
+    order = sorted(range(len(plans)), key=lambda i: plans[i].total_s)
+    storms: list[StormScenario] = []
+    for k in range(count):
+        i = order[k] if k < len(order) else order[0]
+        plan = plans[i]
+        candidates = [_storm_at(plan, share, timed_for) for share in STORM_POINTS]
+        chosen = next(
+            (c for c in candidates if _clear_of(c, storms)),
+            max(candidates, key=lambda c: _gap_radii(c, storms)),
+        )
+        storms.append(replace(chosen, route_id=ROUTE_IDS[i], description=_storm_text(k, i)))
+    return storms
+
+
+def _storm_at(plan: _RoutePlan, share: float, timed_for: datetime) -> StormScenario:
+    """A storm centred ``share`` of the way along ``plan``, peaking as the truck gets there."""
+    miles = [p.mile for p in plan.timeline]
+    mile = plan.distance_mi * share
+    (center,) = geo.points_at_miles(plan.geometry.coordinates, miles, [mile])
+    ((j, t),) = geo.locate_along(miles, [mile])
+    seconds = plan.timeline[j].drive_seconds
     if t:
-        seconds += t * (fastest.timeline[j + 1].drive_seconds - seconds)
-    peak = timed_for + timedelta(seconds=hos.wall_clock_offset(seconds, fastest.rests))
-    return build_storm_scenario(center, peak, fastest.distance_mi)
+        seconds += t * (plan.timeline[j + 1].drive_seconds - seconds)
+    peak = timed_for + timedelta(seconds=hos.wall_clock_offset(seconds, plan.rests))
+    return replace(build_storm_scenario(center, peak, plan.distance_mi), route_mile=mile)
+
+
+def _gap_radii(storm: StormScenario, others: list[StormScenario]) -> float:
+    """Distance to the nearest of ``others`` in radii of the larger storm (inf when none)."""
+    return min(
+        (
+            geo.haversine_mi(storm.center, o.center) / max(storm.radius_mi, o.radius_mi)
+            for o in others
+        ),
+        default=math.inf,
+    )
+
+
+def _clear_of(storm: StormScenario, others: list[StormScenario]) -> bool:
+    return _gap_radii(storm, others) >= STORM_SEPARATION_RADII
+
+
+def _storm_text(k: int, plan_index: int) -> str:
+    where = "the fastest route's midpoint" if k == 0 else f"Route {ROUTE_IDS[plan_index]}"
+    return (
+        f"Simulated blizzard centred on {where}, peaking when a truck leaving now would reach "
+        "it. It drifts and fades over a few hours, so a later departure meets less of it."
+    )
 
 
 def _analyze_route(
@@ -195,14 +249,16 @@ def _analyze_route(
     series: dict[weather.GridKey, weather.HourlySeries],
     load_lb: float,
     departure: datetime,
-    storm: StormScenario | None,
+    storms: list[StormScenario],
 ) -> AnalyzedRoute:
     analyzed: list[Checkpoint] = []
     for loc in plan.locations:
         hourly = weather.series_for(series, (loc.lng, loc.lat))
         forecast_time, sample = weather.sample_at(hourly, loc.eta)
-        if storm is not None:
-            sample = apply_storm(sample, storm_intensity(storm, loc.lat, loc.lng, forecast_time))
+        if storms:
+            sample = apply_storm(
+                sample, strongest_intensity(storms, loc.lat, loc.lng, forecast_time)
+            )
         sample = weather.at_report_precision(sample)
         analyzed.append(Checkpoint(loc, forecast_time, sample, risk.assess(sample, load_lb)))
 

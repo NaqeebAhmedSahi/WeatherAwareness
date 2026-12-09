@@ -165,6 +165,8 @@ SCENARIO = {
     "bearing_deg": NUM,
     "time_sigma_h": NUM,
     "description": str,
+    "route_id": Nullable(Enum("A", "B", "C")),
+    "route_mile": Nullable(NUM),
 }
 ANALYZE = {
     "trip": {
@@ -175,6 +177,7 @@ ANALYZE = {
         "sample_interval_mi": Enum(10, 25, 50),
         "apply_hos": bool,
         "scenario": Enum("live", "storm_demo"),
+        "storm_count": Enum(1, 2, 3),
         "weather_provider": Enum(
             "auto",
             "open-meteo",
@@ -197,6 +200,7 @@ ANALYZE = {
     "warnings": ListOf(str),
     "bounds": ListOf(NUM, length=4),
     "scenario": Nullable(SCENARIO),
+    "storms": ListOf(SCENARIO),
     "sources": {"routing": str, "geocoding": str, "weather": str},
     "generated_at": "ts",
 }
@@ -317,6 +321,9 @@ ANALYZE_INVALID = [
     ("sample_interval_mi", _DELETE),
     ("apply_hos", "maybe"),
     ("scenario", "hurricane"),
+    ("storm_count", 0),
+    ("storm_count", 4),
+    ("storm_count", "many"),
 ]
 
 
@@ -341,7 +348,7 @@ def test_analyze_boundaries_and_defaults_are_accepted():
     serializer = AnalyzeRequestSerializer(data=payload)
     assert serializer.is_valid(), serializer.errors
     req = serializer.to_trip_request()
-    assert req.apply_hos is True and req.scenario == "live"
+    assert req.apply_hos is True and req.scenario == "live" and req.storm_count == 1
     for load in (200_000, "38000"):
         assert AnalyzeRequestSerializer(data=analyze_payload(load_lb=load)).is_valid()
     late = analyze_payload(departure_time=(NOW + timedelta(days=6, hours=23)).isoformat())
@@ -435,7 +442,7 @@ def test_analyze_contract_shape_and_invariants(client, providers):
 
     assert body["trip"]["origin"]["label"] == "Milwaukee, Wisconsin, United States"
     assert body["trip"]["load_lb"] == 38000 and isinstance(body["trip"]["load_lb"], int)
-    assert body["scenario"] is None
+    assert body["scenario"] is None and body["storms"] == []
     assert body["sources"] == {
         "routing": "OSRM",
         "geocoding": "Photon (OpenStreetMap)",
@@ -449,6 +456,7 @@ def test_storm_demo_then_heatmap_round_trip(client, providers):
     ).json()
     check(analyze["scenario"], SCENARIO)
     assert analyze["trip"]["scenario"] == "storm_demo"
+    assert analyze["storms"] == [analyze["scenario"]]  # one storm by default
 
     request = {
         "routes": [r["geometry"]["coordinates"] for r in analyze["routes"]],
@@ -473,6 +481,33 @@ def test_storm_demo_then_heatmap_round_trip(client, providers):
     assert all(0 <= r < grid["rows"] and 0 <= c < grid["cols"] for r, c in body["cells"])
     assert max(max(row) for row in body["score"]) >= 3  # the simulated storm shows up
     assert all(0 <= v <= 4 for row in body["score"] for v in row)
+
+
+def test_three_storms_each_on_their_own_route_then_heatmap(client, providers):
+    analyze = post(
+        client,
+        "/api/analyze/",
+        analyze_payload(scenario="storm_demo", storm_count=3, load_lb=42000),
+    ).json()
+    assert analyze["trip"]["storm_count"] == 3
+    storms = analyze["storms"]
+    assert len(storms) == 3 and analyze["scenario"] == storms[0]
+    for storm in storms:
+        check(storm, SCENARIO)
+    assert sorted(s["route_id"] for s in storms) == ["A", "B", "C"]
+    assert len({tuple(s["center"]) for s in storms}) == 3
+
+    request = {
+        "routes": [r["geometry"]["coordinates"] for r in analyze["routes"]],
+        "departure_time": analyze["trip"]["departure_time"],
+        "load_lb": 42000,
+        "storms": storms,
+    }
+    response = post(client, "/api/heatmap/", request)
+    assert response.status_code == 200, response.content
+    body = response.json()
+    check(body, HEATMAP)
+    assert max(max(row) for row in body["score"]) >= 3
 
 
 # =========================================================================== heatmap validation
@@ -505,6 +540,13 @@ HEATMAP_INVALID = [
         {"type": "tornado", "center": [-88, 43], "peak_time": iso_utc(NOW), "radius_mi": 50},
     ),
     ("scenario", {"type": "storm_demo", "peak_time": iso_utc(NOW), "radius_mi": 50}),
+    ("storms", [{"type": "storm_demo", "peak_time": iso_utc(NOW), "radius_mi": 50}]),
+    (
+        "storms",
+        [{"type": "storm_demo", "center": [-88, 43], "peak_time": iso_utc(NOW), "radius_mi": 50}]
+        * 4,
+    ),
+    ("storms", "not a list"),
 ]
 
 

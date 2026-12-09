@@ -52,6 +52,30 @@ describe('analyze', () => {
   });
 });
 
+describe('heatmap request', () => {
+  it('sends every simulated storm, or the single scenario from older servers', async () => {
+    const storms = [sample.scenario!, { ...sample.scenario!, center: [-108.9, 39.2] as [number, number], route_id: 'B' }];
+    analyzeMock.mockResolvedValueOnce({ ...sample, storms });
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    expect(heatmapMock.mock.calls.at(-1)![0].storms).toEqual(storms);
+
+    analyzeMock.mockResolvedValueOnce({ ...sample, storms: undefined, load_lb: 1 } as AnalyzeResponse);
+    await useTripStore.getState().analyze({ ...sample.trip, load_lb: 1 });
+    expect(heatmapMock.mock.calls.at(-1)![0].storms).toEqual([sample.scenario]);
+  });
+});
+
+describe('heatmap request', () => {
+  it('sends every simulated storm', async () => {
+    const storms = [sample.scenario!, { ...sample.scenario!, route_id: 'B', center: [-108, 39] as [number, number] }];
+    analyzeMock.mockResolvedValue({ ...sample, storms });
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    expect(heatmapMock.mock.calls.at(-1)![0].storms).toEqual(storms);
+  });
+});
+
 describe('reanalyze', () => {
   it('re-runs the trip on screen, not a newer request that failed', async () => {
     analyzeMock.mockResolvedValueOnce(sample);

@@ -8,6 +8,7 @@ which is exactly what makes ETA-aware sampling visible in the demo.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -21,6 +22,8 @@ SNOW_BOOST_IN_HR = 3.4
 RADIUS_SHARE_OF_ROUTE = 0.12
 MIN_RADIUS_MI = 35.0
 MAX_RADIUS_MI = 90.0
+# The demo places up to this many storms, one per route (A, B, C), fastest route first.
+MAX_STORMS = 3
 
 
 def build_storm_scenario(
@@ -52,6 +55,14 @@ def storm_intensity(scenario: StormScenario, lat: float, lng: float, when: datet
     return math.exp(-((distance / scenario.radius_mi) ** 2)) * math.exp(
         -((hours_from_peak / scenario.time_sigma_h) ** 2)
     )
+
+
+def strongest_intensity(
+    storms: Sequence[StormScenario], lat: float, lng: float, when: datetime
+) -> float:
+    """Intensity where several storms may overlap: the strongest one counts, so two storms
+    never add up to more than one storm at its peak."""
+    return max((storm_intensity(s, lat, lng, when) for s in storms), default=0.0)
 
 
 def apply_storm(sample: WeatherSample, intensity: float) -> WeatherSample:

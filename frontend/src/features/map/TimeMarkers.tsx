@@ -11,6 +11,7 @@ import { formatTime } from '../../lib/format';
 import { RISK_LABEL } from '../../lib/risk';
 import { selectSelectedRoute, useTripStore } from '../../store/useTripStore';
 import { compassPoint, forecastOriginMs, timeAtHour, truckClockLabel } from '../forecast/forecastTime';
+import { stormsOf } from '../forecast/stormEncounter';
 import { circleRing, pointAtMile, stormStateAt } from './geometry';
 import { SRC } from './mapLayers';
 import { useMapApi } from './MapContext';
@@ -126,46 +127,58 @@ const STORM_BADGE = (
   </span>
 );
 
+/** Below ~4 % of peak a storm has effectively dissipated in the forecast. */
+const STORM_VISIBLE_INTENSITY = 0.04;
+
+/** Every simulated storm at the slider's time: one dashed circle each, plus a badge on its centre. */
 export function StormOverlay() {
   const { map } = useMapApi();
-  const scenario = useTripStore((s) => s.result?.scenario ?? null);
+  const result = useTripStore((s) => s.result);
   const hour = useTripStore((s) => s.forecastHour);
   const originMs = useForecastOrigin();
+  const scenarios = useMemo(() => stormsOf(result), [result]);
 
-  const storm = useMemo(
-    () => (scenario && originMs != null ? stormStateAt(scenario, timeAtHour(originMs, hour)) : null),
-    [scenario, originMs, hour],
+  const storms = useMemo(
+    () =>
+      originMs == null
+        ? []
+        : scenarios.map((scenario) => {
+            const state = stormStateAt(scenario, timeAtHour(originMs, hour));
+            return { scenario, state, visible: state.intensity > STORM_VISIBLE_INTENSITY };
+          }),
+    [scenarios, originMs, hour],
   );
-  // Below ~4 % of peak the storm has effectively dissipated in the forecast.
-  const visible = !!storm && storm.intensity > 0.04;
 
   useEffect(() => {
     const source = map.getSource<GeoJSONSource>(SRC.storm);
     if (!source) return;
-    if (!scenario || !storm || !visible) {
-      source.setData({ type: 'FeatureCollection', features: [] });
-      return;
-    }
     source.setData({
-      type: 'Feature',
-      properties: { intensity: storm.intensity },
-      geometry: { type: 'Polygon', coordinates: [circleRing(storm.center, scenario.radius_mi)] },
+      type: 'FeatureCollection',
+      features: storms
+        .filter((s) => s.visible)
+        .map(({ scenario, state }) => ({
+          type: 'Feature' as const,
+          properties: { intensity: state.intensity, route: scenario.route_id ?? null },
+          geometry: { type: 'Polygon' as const, coordinates: [circleRing(state.center, scenario.radius_mi)] },
+        })),
     });
-  }, [map, scenario, storm, visible]);
+  }, [map, storms]);
 
-  if (!scenario || !storm) return null;
-  return (
-    <MapMarker lngLat={storm.center} zIndex={1} hidden={!visible} passThrough>
+  const many = storms.length > 1;
+  return storms.map(({ scenario, state, visible }, i) => (
+    <MapMarker key={`${scenario.route_id ?? ''}${scenario.peak_time}`} lngLat={state.center} zIndex={1} hidden={!visible} passThrough>
       <div
         className="pointer-events-none flex flex-col items-center text-center"
-        style={{ opacity: 0.55 + 0.45 * storm.intensity }}
+        style={{ opacity: 0.55 + 0.45 * state.intensity }}
+        data-storm={i + 1}
         aria-hidden
       >
         {STORM_BADGE}
         <span className="mt-0.5 text-[10px] text-fuchsia-200/80 [text-shadow:0_1px_2px_rgb(0_0_0/0.9)] light:text-fuchsia-800 light:[text-shadow:0_0_3px_rgb(255_255_255/0.95)]">
+          {many && `${scenario.route_id ? `Route ${scenario.route_id}` : `Storm ${i + 1}`} · `}
           {compassPoint(scenario.bearing_deg)} {Math.round(scenario.speed_mph)} mph
         </span>
       </div>
     </MapMarker>
-  );
+  ));
 }

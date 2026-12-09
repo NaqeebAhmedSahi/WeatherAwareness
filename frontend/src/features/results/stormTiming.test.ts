@@ -34,3 +34,14 @@ describe('storm timing against the truck reaching it', () => {
     expect(stormTiming(storm, [slow, route('2026-12-09T20:00:00Z')])).toMatch(/as the fastest route reaches it/);
   });
 });
+
+describe('storm timing on another route', () => {
+  it('names the route a later storm sits on', () => {
+    const fast = { ...route('2026-12-09T20:00:00Z'), id: 'A', name: 'Route A', total_duration_min: 200 };
+    const slow = { ...route('2026-12-09T20:00:00Z'), id: 'B', name: 'Route B' };
+    const onB = { ...storm, route_id: 'B', route_mile: 100 } as StormScenario;
+    expect(stormTiming(onB, [fast, slow])).toMatch(/, as Route B reaches it\.$/);
+    const onA = { ...storm, route_id: 'A', route_mile: 100 } as StormScenario;
+    expect(stormTiming(onA, [fast, slow])).toMatch(/, as the fastest route reaches it\.$/);
+  });
+});

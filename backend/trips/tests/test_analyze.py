@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from django.conf import settings
 
-from trips.services import geo
+from trips.services import analyze, geo
 from trips.services.analyze import analyze_trip, storm_clock
 from trips.services.domain import ALL_LEVELS, PlaceQuery, RiskLevel, TripRequest
 from trips.services.errors import GeocodeNotFound, SameLocation, WeatherUnavailable
@@ -120,6 +120,56 @@ def test_storm_demo_targets_the_fastest_route(providers):
     assert geo.distance_to_polyline_mi(storm.center, fastest.display_coordinates) < 1.0
     assert fastest.departure_time < storm.peak_time < fastest.arrival_time
     assert fastest.risk_summary.max_level >= RiskLevel.SEVERE
+
+
+def test_one_storm_by_default(providers):
+    result = analyze_trip(trip(scenario="storm_demo", departure_time=storm_clock(NOW)), now=NOW)
+    assert len(result.storms) == 1 and result.storms[0] == result.scenario
+    fastest = min(result.routes, key=lambda r: r.total_duration_min)
+    assert result.scenario.route_id == fastest.id
+
+
+def test_each_storm_goes_on_its_own_route_fastest_first(providers):
+    result = analyze_trip(
+        trip(
+            scenario="storm_demo",
+            storm_count=3,
+            load_lb=42_000,
+            departure_time=storm_clock(NOW),
+        ),
+        now=NOW,
+    )
+    by_speed = sorted(result.routes, key=lambda r: r.total_duration_min)
+    assert [s.route_id for s in result.storms] == [r.id for r in by_speed]
+    assert len({s.center for s in result.storms}) == 3
+    for storm, route in zip(result.storms, by_speed, strict=True):
+        # On its own route, peaking while a truck leaving now is on the way.
+        assert geo.distance_to_polyline_mi(storm.center, route.display_coordinates) < 1.0
+        assert route.departure_time < storm.peak_time < route.arrival_time
+        assert route.risk_summary.max_level >= RiskLevel.SEVERE
+        assert 0 < storm.route_mile < route.distance_mi
+    assert result.storms[0].route_mile == pytest.approx(by_speed[0].distance_mi / 2)
+    assert "fastest route's midpoint" in result.storms[0].description
+    assert f"Route {by_speed[1].id}" in result.storms[1].description
+
+
+def test_extra_storms_go_on_the_fastest_route_when_it_is_the_only_one(providers, monkeypatch):
+    get_routes = analyze.routing.get_routes
+
+    def one_route(origin, destination):
+        geometries, warnings = get_routes(origin, destination)
+        return geometries[:1], warnings
+
+    monkeypatch.setattr(analyze.routing, "get_routes", one_route)
+    result = analyze_trip(
+        trip(scenario="storm_demo", storm_count=2, departure_time=storm_clock(NOW)), now=NOW
+    )
+    (route,) = result.routes
+    first, second = result.storms
+    assert first.route_id == second.route_id == route.id
+    assert first.center != second.center and first.peak_time != second.peak_time
+    for storm in result.storms:
+        assert geo.distance_to_polyline_mi(storm.center, route.display_coordinates) < 1.0
 
 
 def test_storm_clock_rounds_now_up_to_the_quarter_hour():

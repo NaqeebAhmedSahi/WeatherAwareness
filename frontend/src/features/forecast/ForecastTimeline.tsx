@@ -29,6 +29,7 @@ import {
   timeAtHour,
 } from './forecastTime';
 import { PLAY_STEP_OPTIONS, playbackDelay, playbackFrames, playbackStart, playbackStep } from './playback';
+import { stormsOf } from './stormEncounter';
 import type { PlayMode } from './playback';
 
 const TICKS = [0, 6, 12, 18, 24, 30, 36, 42, 48];
@@ -403,7 +404,9 @@ function routeMarkers(route: Route, originMs: number, result: AnalyzeResponse) {
     to: hourOfTime(originMs, r.end_time),
     kind: r.kind,
   }));
-  const peak = result.scenario ? hourOfTime(originMs, result.scenario.peak_time) : null;
+  const peaks = stormsOf(result)
+    .map((storm) => ({ hour: hourOfTime(originMs, storm.peak_time), routeId: storm.route_id ?? null }))
+    .filter((p) => p.hour >= 0 && p.hour <= FORECAST_MAX_HOUR);
 
   const icons = (
     <>
@@ -421,18 +424,24 @@ function routeMarkers(route: Route, originMs: number, result: AnalyzeResponse) {
           <Flag className="size-3.5 fill-current" />
         </span>
       )}
-      {peak != null && peak >= 0 && peak <= FORECAST_MAX_HOUR && (
-        <span className="absolute top-[4px] -translate-x-1/2 text-fuchsia-300 light:text-fuchsia-600" style={{ left: pct(peak) }}>
+      {peaks.map((p) => (
+        <span
+          key={`${p.routeId ?? ''}${p.hour}`}
+          className="absolute top-[4px] -translate-x-1/2 text-fuchsia-300 light:text-fuchsia-600"
+          style={{ left: pct(p.hour) }}
+          title={p.routeId ? `Simulated storm on Route ${p.routeId} peaks` : 'Simulated storm peaks'}
+        >
           <CloudSnow className="size-3.5" />
         </span>
-      )}
+      ))}
     </>
   );
 
   const parts = [`${route.name} trip shown on the track: coloured by the risk the truck meets.`];
   if (arrival <= FORECAST_MAX_HOUR) parts.push(`Arrives at ${formatHourOffset(arrival)}.`);
   for (const r of rests) if (r.from <= FORECAST_MAX_HOUR) parts.push(`Rest stop at ${formatHourOffset(r.from)}.`);
-  if (peak != null && peak >= 0 && peak <= FORECAST_MAX_HOUR) parts.push(`Simulated storm peaks at ${formatHourOffset(peak)}.`);
+  for (const p of peaks)
+    parts.push(`Simulated storm${p.routeId ? ` on Route ${p.routeId}` : ''} peaks at ${formatHourOffset(p.hour)}.`);
 
   return { spans, icons, description: parts.join(' ') };
 }

@@ -39,6 +39,8 @@ export interface AnalyzeRequest {
   sample_interval_mi: SampleInterval;
   apply_hos: boolean;
   scenario: ScenarioName;
+  /** Simulated storms (1 to 3, default 1) when `scenario` is "storm_demo": one per route, fastest first. */
+  storm_count?: number;
   /** Weather source to use (default "auto"). A user's API key goes in the X-Weather-Api-Key header. */
   weather_provider?: WeatherProviderId;
 }
@@ -135,6 +137,9 @@ export interface StormScenario {
   bearing_deg: number;
   time_sigma_h: number;
   description: string;
+  /** Route the storm was placed on, and how far along it its centre sits (older servers: absent). */
+  route_id?: string | null;
+  route_mile?: number | null;
 }
 
 export interface TripEcho {
@@ -145,6 +150,7 @@ export interface TripEcho {
   sample_interval_mi: SampleInterval;
   apply_hos: boolean;
   scenario: ScenarioName;
+  storm_count?: number;
   /** The weather source that was asked for (`sources.weather` names the one(s) that answered). */
   weather_provider: WeatherProviderId;
 }
@@ -156,7 +162,10 @@ export interface AnalyzeResponse {
   warnings: string[];
   /** [minLng, minLat, maxLng, maxLat] */
   bounds: [number, number, number, number];
+  /** The first simulated storm (on the fastest route), or null. */
   scenario: StormScenario | null;
+  /** Every simulated storm, first = `scenario` (older servers: absent, use `stormsOf`). */
+  storms?: StormScenario[];
   sources: { routing: string; geocoding: string; weather: string };
   generated_at: string;
 }
@@ -169,7 +178,8 @@ export interface HeatmapRequest {
   routes: LngLat[][];
   departure_time: string;
   load_lb: number;
-  scenario: StormScenario | null;
+  /** Every simulated storm to overlay (empty: live forecast only). */
+  storms: StormScenario[];
   weather_provider?: WeatherProviderId;
 }
 

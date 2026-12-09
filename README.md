@@ -55,7 +55,7 @@ This app answers one question: **which route should this truck take, leaving at 
 | Display | Night and day themes, four map styles (Dark, Light, Streets, Satellite). The choice is remembered in the browser |
 | Weather source | A settings dialog to pick the forecast provider: Automatic, a keyless one (Open-Meteo, MET Norway) or a keyed one with your own API key, which can be tested before saving. The panel shows which provider served the trip |
 | Mobile | The map fills the screen and the trip panel is a bottom sheet with a grab handle. Drag or tap it to switch between a peek, half screen and full screen |
-| Demo mode | A clearly labelled "Simulate storm" switch, on by default, adds a synthetic storm to the live forecast, so the rules can be seen working on a calm day. Switch it off for the plain live forecast |
+| Demo mode | A clearly labelled "Simulate storm" switch, on by default, adds a synthetic storm to the live forecast, so the rules can be seen working on a calm day. Pick 1, 2 or 3 storms: one per route, fastest first, each drawn as its own dashed circle. Switch it off for the plain live forecast |
 
 ## How it works
 
@@ -252,6 +252,7 @@ All endpoints are under `/api/` and return JSON.
 | `sample_interval_mi` | 10, 25 or 50 |
 | `apply_hos` | Optional, default `true` |
 | `scenario` | Optional. `"live"` (default) or `"storm_demo"` for the simulated storm |
+| `storm_count` | Optional. 1 (default) to 3 simulated storms with `"storm_demo"`. The response lists them in `storms` (`scenario` stays the first), and the heatmap request takes the same `storms` list |
 | `weather_provider` | Optional. `"auto"` (default) or a provider id from `/api/weather/providers/` |
 | `X-Weather-Api-Key` header | The user's key for a keyed `weather_provider`. Required when the server has no key for it. Never put in the body or URL |
 
@@ -291,7 +292,7 @@ Every error has the same shape:
 - **Risk is classified on the values shown** (wind to 1 decimal, rain and snow to 2), so the level always matches the numbers on screen.
 - **Hours of service** follow the FMCSA property-carrier rules for the 30-minute break and the 10-hour rest. The 14-hour window and the 70-hour cycle are not modelled. You can switch rest breaks off in the form.
 - **Three routes.** OSRM often returns only 1 or 2 alternatives. The API then asks for routes through via points offset from the direct line, and falls back to combining legs of existing routes. A candidate is kept only if it is a real road route, at most 35% slower than the fastest, less than 80% shared with any other route, and free of U-turn spurs. The app never invents geometry.
-- **Simulated storm.** On a calm day every route is Low and the answer is simply the fastest route. The storm switch places a labelled synthetic storm on the fastest route's midpoint, peaking when a truck leaving now would reach it, so you can watch the rules, the ranking and the heatmap react. The storm is fixed in real time and drifts and fades over a few hours, so a later departure meets less of it, and a departure the next day misses it. The switch is on by default in the app so a first trip shows the rules at work. It is marked in the UI and in the API response, and the API itself still defaults to `"live"`.
+- **Simulated storm.** On a calm day every route is Low and the answer is simply the fastest route. The storm switch places a labelled synthetic storm on the fastest route's midpoint, peaking when a truck leaving now would reach it, so you can watch the rules, the ranking and the heatmap react. The storm is fixed in real time and drifts and fades over a few hours, so a later departure meets less of it, and a departure the next day misses it. With 2 or 3 storms, the extra ones go on the next fastest routes (or further along the only route), kept apart so each is its own circle. Where storms overlap, the stronger one counts, so they never add up. The switch is on by default in the app so a first trip shows the rules at work. It is marked in the UI and in the API response, and the API itself still defaults to `"live"`.
 
 ## Weather providers and API keys
 

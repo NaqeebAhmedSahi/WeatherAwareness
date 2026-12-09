@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import { ApiError, analyzeTrip, fetchHeatmap } from '../lib/api';
 import type { AnalyzeRequest, AnalyzeResponse, HeatmapRequest, HeatmapResponse } from '../types/api';
-import { openingForecastHour } from '../features/forecast/stormEncounter';
+import { openingForecastHour, stormsOf } from '../features/forecast/stormEncounter';
 import { useWeatherSourceStore } from './useWeatherSourceStore';
 
 export type AsyncStatus = 'idle' | 'loading' | 'success' | 'error';
@@ -82,7 +82,7 @@ const heatmapRequestFor = (result: AnalyzeResponse): HeatmapRequest => ({
   routes: result.routes.map((r) => r.geometry.coordinates),
   departure_time: result.trip.departure_time,
   load_lb: result.trip.load_lb,
-  scenario: result.scenario,
+  storms: [...stormsOf(result)],
   // Same source as the analysis on screen (servers that predate the setting don't echo it).
   weather_provider: result.trip.weather_provider ?? savedWeatherProvider(),
 });

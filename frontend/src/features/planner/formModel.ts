@@ -21,7 +21,13 @@ export interface TripFormValues {
   interval: SampleInterval;
   applyHos: boolean;
   stormDemo: boolean;
+  /** Simulated storms when `stormDemo` is on: one per route, fastest route first. */
+  stormCount: StormCount;
 }
+
+export type StormCount = 1 | 2 | 3;
+export const STORM_COUNTS: readonly StormCount[] = [1, 2, 3];
+const toStormCount = (n: number | undefined): StormCount => (n === 2 || n === 3 ? n : 1);
 
 export const LOAD_MIN_LB = 1;
 export const LOAD_MAX_LB = 200_000;
@@ -40,6 +46,7 @@ export function defaultFormValues(now = new Date()): TripFormValues {
     interval: 25,
     applyHos: true,
     stormDemo: true,
+    stormCount: 1,
   };
 }
 
@@ -54,6 +61,7 @@ export function formValuesFromRequest(req: AnalyzeRequest): TripFormValues {
     interval: req.sample_interval_mi,
     applyHos: req.apply_hos,
     stormDemo: req.scenario === 'storm_demo',
+    stormCount: toStormCount(req.storm_count),
   };
 }
 
@@ -120,6 +128,7 @@ export function toAnalyzeRequest(values: TripFormValues): AnalyzeRequest {
     sample_interval_mi: values.interval,
     apply_hos: values.applyHos,
     scenario: values.stormDemo ? 'storm_demo' : 'live',
+    ...(values.stormDemo ? { storm_count: values.stormCount } : {}),
   };
 }
 

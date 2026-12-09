@@ -38,6 +38,7 @@ from trips.services.domain import (
     WeatherChoice,
     WeatherSample,
 )
+from trips.services.scenario import MAX_STORMS
 from trips.services.weather_codes import summarize
 
 SAMPLE_INTERVALS = (10, 25, 50)
@@ -252,6 +253,9 @@ class AnalyzeRequestSerializer(WeatherSourceSerializer):
     sample_interval_mi = serializers.ChoiceField(choices=SAMPLE_INTERVALS)
     apply_hos = serializers.BooleanField(required=False, default=True)
     scenario = serializers.ChoiceField(choices=SCENARIOS, required=False, default="live")
+    storm_count = serializers.IntegerField(
+        min_value=1, max_value=MAX_STORMS, required=False, default=1
+    )
 
     def to_trip_request(self) -> TripRequest:
         data = self.validated_data
@@ -264,6 +268,7 @@ class AnalyzeRequestSerializer(WeatherSourceSerializer):
             apply_hos=bool(data["apply_hos"]),
             scenario=data["scenario"],
             weather=self.weather_choice(),
+            storm_count=int(data["storm_count"]),
         )
 
 
@@ -276,6 +281,8 @@ class StormScenarioSerializer(serializers.Serializer):
     bearing_deg = FiniteFloatField(min_value=-360, max_value=360, required=False, default=70.0)
     time_sigma_h = FiniteFloatField(min_value=0.1, max_value=72, required=False, default=5.0)
     description = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    route_id = serializers.CharField(required=False, allow_null=True, max_length=8, default=None)
+    route_mile = FiniteFloatField(min_value=0, required=False, allow_null=True, default=None)
 
     @staticmethod
     def to_scenario(data: dict) -> StormScenario:
@@ -287,6 +294,8 @@ class StormScenarioSerializer(serializers.Serializer):
             speed_mph=data["speed_mph"],
             bearing_deg=data["bearing_deg"],
             time_sigma_h=data["time_sigma_h"],
+            route_id=data.get("route_id"),
+            route_mile=data.get("route_mile"),
             **extra,
         )
 
@@ -295,11 +304,14 @@ class HeatmapRequestSerializer(WeatherSourceSerializer):
     routes = RoutesField()
     departure_time = DepartureField()
     load_lb = FiniteFloatField(min_value=MIN_LOAD_LB, max_value=MAX_LOAD_LB)
+    # ``storms`` (every simulated storm) wins; ``scenario`` (one storm) is the older field.
+    storms = StormScenarioSerializer(many=True, required=False, max_length=MAX_STORMS)
     scenario = StormScenarioSerializer(required=False, allow_null=True, default=None)
 
-    def scenario_object(self) -> StormScenario | None:
-        data = self.validated_data.get("scenario")
-        return StormScenarioSerializer.to_scenario(data) if data else None
+    def storm_objects(self) -> list[StormScenario]:
+        data = self.validated_data
+        storms = data.get("storms") or ([data["scenario"]] if data.get("scenario") else [])
+        return [StormScenarioSerializer.to_scenario(s) for s in storms]
 
 
 class WeatherTestSerializer(WeatherSourceSerializer):
@@ -465,6 +477,8 @@ def scenario_json(scenario: StormScenario | None) -> dict | None:
         "bearing_deg": _r(scenario.bearing_deg, 1),
         "time_sigma_h": _r(scenario.time_sigma_h, 1),
         "description": scenario.description,
+        "route_id": scenario.route_id,
+        "route_mile": None if scenario.route_mile is None else _r(scenario.route_mile, 1),
     }
 
 
@@ -480,6 +494,7 @@ def analyze_json(result: AnalyzeResult) -> dict:
             "sample_interval_mi": req.sample_interval_mi,
             "apply_hos": req.apply_hos,
             "scenario": req.scenario,
+            "storm_count": req.storm_count,
             "weather_provider": req.weather.provider,
         },
         "routes": [route_json(r) for r in result.routes],
@@ -487,6 +502,7 @@ def analyze_json(result: AnalyzeResult) -> dict:
         "warnings": list(result.warnings),
         "bounds": [_r(v, 5) for v in bounds],
         "scenario": scenario_json(result.scenario),
+        "storms": [scenario_json(s) for s in result.storms],
         "sources": {
             **SOURCES,
             "weather": " + ".join(result.weather_sources) or SOURCES["weather"],

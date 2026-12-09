@@ -22,9 +22,18 @@ HOUR0 = DEPARTURE.replace(minute=0)
 DIAGONAL = path((-104.99, 39.74), (-108.5, 40.6), (-111.89, 40.76), step_mi=2.0)  # ~380 mi
 
 
-def build(mocked, routes, load=38_000, scenario=None, conditions=None):
+def build(mocked, routes, load=38_000, storms=(), conditions=None):
     mocked.add_callback("GET", FORECAST, callback=open_meteo_callback(conditions))
-    return heatmap.build_heatmap(routes, DEPARTURE, load, scenario)
+    return heatmap.build_heatmap(routes, DEPARTURE, load, storms)
+
+
+def nearest_cell(result, point):
+    return min(
+        range(len(result.cells)),
+        key=lambda i: geo.haversine_mi(
+            point, tuple(reversed(result.grid.cell_center(*result.cells[i])))
+        ),
+    )
 
 
 def test_shape_is_cells_by_49_hours_from_departure_floored(mocked):
@@ -137,7 +146,7 @@ def test_score_integer_part_matches_discrete_level(mocked):
 def test_scores_are_load_aware(mocked):
     windy = lambda lat, lng, t: {"wind": 40.0}  # noqa: E731 - High wind; Severe above 40,000 lb
     light = build(mocked, [DIAGONAL], load=38_000, conditions=windy)
-    heavy = heatmap.build_heatmap([DIAGONAL], DEPARTURE, 42_000, None)
+    heavy = heatmap.build_heatmap([DIAGONAL], DEPARTURE, 42_000)
     assert all(2 <= s < 3 for s in light.score[0])
     assert all(3 <= s < 4 for s in heavy.score[0])
 
@@ -146,23 +155,41 @@ def test_storm_scenario_overlays_the_forecast(mocked):
     center = (-108.5, 40.6)  # on the route
     peak = HOUR0 + timedelta(hours=10)
     storm = StormScenario(center=center, peak_time=peak, radius_mi=60.0)
-    result = build(mocked, [DIAGONAL], scenario=storm)
-    nearest = min(
-        range(len(result.cells)),
-        key=lambda i: geo.haversine_mi(
-            center, tuple(reversed(result.grid.cell_center(*result.cells[i])))
-        ),
-    )
+    result = build(mocked, [DIAGONAL], storms=[storm])
+    nearest = nearest_cell(result, center)
     assert result.score[nearest][10] == 4.0  # No Travel at the peak, right under the storm
     assert result.wind_mph[nearest][10] > 55
     assert result.score[nearest][48] < 1.0  # 38 h later it is long gone
     assert result.score[nearest][0] < 1.0
 
 
+def test_two_storms_both_show_in_the_heatmap(mocked):
+    """Two storms far apart on the route, peaking at different hours: each one turns its own
+    area No Travel at its own peak, and the ground between them stays clear."""
+    west, east = (-106.5, 40.1), (-111.0, 40.7)  # on DIAGONAL, ~240 mi apart
+    first = StormScenario(center=west, peak_time=HOUR0 + timedelta(hours=6), radius_mi=50.0)
+    second = StormScenario(center=east, peak_time=HOUR0 + timedelta(hours=14), radius_mi=50.0)
+    result = build(mocked, [DIAGONAL], storms=[first, second])
+    w, e = nearest_cell(result, west), nearest_cell(result, east)
+    middle = nearest_cell(result, (-108.5, 40.6))
+    assert result.score[w][6] == 4.0 and result.score[e][14] == 4.0
+    assert result.score[w][14] < 1.0 and result.score[e][6] < 1.0  # each fades on its own clock
+    assert result.score[middle][6] < 3.0 and result.score[middle][14] < 3.0
+
+
+def test_overlapping_storms_take_the_strongest_not_the_sum(mocked):
+    center = (-108.5, 40.6)
+    peak = HOUR0 + timedelta(hours=10)
+    storm = StormScenario(center=center, peak_time=peak, radius_mi=60.0)
+    once = build(mocked, [DIAGONAL], storms=[storm])
+    twice = build(mocked, [DIAGONAL], storms=[storm, storm])
+    assert twice.wind_mph == once.wind_mph and twice.snow_in_hr == once.snow_in_hr
+
+
 def test_results_are_cached(mocked):
     build(mocked, [DIAGONAL])
     before = len(mocked.calls)
-    heatmap.build_heatmap([DIAGONAL], DEPARTURE + timedelta(minutes=5), 38_000, None)  # same hour
+    heatmap.build_heatmap([DIAGONAL], DEPARTURE + timedelta(minutes=5), 38_000)  # same hour
     assert len(mocked.calls) == before
 
 
@@ -200,6 +227,15 @@ def test_cache_key_keeps_the_exact_load():
     # The load rules are strict (> 30,000 lb): 30,000.04 lb must not reuse a 30,000 lb grid.
     routes = [[(-100.0, 40.0), (-99.0, 40.0)]]
     start = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
-    assert heatmap._cache_key(routes, start, 30000, None) != heatmap._cache_key(
-        routes, start, 30000.04, None
+    assert heatmap._cache_key(routes, start, 30000, []) != heatmap._cache_key(
+        routes, start, 30000.04, []
     )
+
+
+def test_cache_key_covers_every_storm():
+    routes = [[(-100.0, 40.0), (-99.0, 40.0)]]
+    start = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+    one = StormScenario(center=(-100.0, 40.0), peak_time=start, radius_mi=50.0)
+    two = StormScenario(center=(-99.0, 40.0), peak_time=start, radius_mi=50.0)
+    keys = {heatmap._cache_key(routes, start, 38_000, s) for s in ([], [one], [two], [one, two])}
+    assert len(keys) == 4

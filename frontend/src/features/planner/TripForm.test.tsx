@@ -61,6 +61,20 @@ describe('TripForm', () => {
     expect(req.departure_time).toBe(new Date('2026-12-10T08:15').toISOString());
   });
 
+  it('picks 1 to 3 simulated storms while the storm is on', () => {
+    const onSubmit = vi.fn();
+    render(<TripForm initialValues={{ ...defaultFormValues(), load: '38000' }} onSubmit={onSubmit} />);
+    const storms = screen.getByRole('radiogroup', { name: 'Storms' });
+    expect(within(storms).getByRole('radio', { name: '1 storm' })).toBeChecked();
+    fireEvent.click(within(storms).getByRole('radio', { name: '3 storms' }));
+    fireEvent.click(screen.getByRole('button', { name: /Denver, CO → Salt Lake City, UT/ }));
+    fireEvent.click(submitButton());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ scenario: 'storm_demo', storm_count: 3 });
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Simulate storm (demo)' }));
+    expect(screen.queryByRole('radiogroup', { name: 'Storms' })).toBeNull();
+  });
+
   it('an example trip is runnable in one click: it fills a typical load only when none is entered', () => {
     const onSubmit = vi.fn();
     render(<TripForm initialValues={defaultFormValues()} onSubmit={onSubmit} />);

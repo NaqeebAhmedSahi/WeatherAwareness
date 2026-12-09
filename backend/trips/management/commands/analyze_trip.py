@@ -1,7 +1,7 @@
 """Run a full trip analysis from the command line and write exactly the API's JSON.
 
     python manage.py analyze_trip "Denver, CO" "Salt Lake City, UT" --interval 25 --load 38000 \\
-        [--departure 2026-12-09T15:00:00-07:00] [--no-hos] [--scenario storm_demo] \\
+        [--departure 2026-12-09T15:00:00-07:00] [--no-hos] [--scenario storm_demo [--storms 2]] \\
         [--out analyze.json] [--heatmap-out heatmap.json]
 
 Input goes through the same request serializers as ``POST /api/analyze/`` and
@@ -50,6 +50,9 @@ class Command(BaseCommand):
         parser.add_argument("--departure", help="ISO-8601 departure with offset (default: now)")
         parser.add_argument("--no-hos", action="store_true", help="Ignore hours-of-service rests")
         parser.add_argument("--scenario", choices=("live", "storm_demo"), default="live")
+        parser.add_argument(
+            "--storms", type=int, default=1, choices=(1, 2, 3), help="Simulated storms (storm_demo)"
+        )
         parser.add_argument("--out", type=Path, help="Write the /api/analyze/ JSON here")
         parser.add_argument(
             "--heatmap-out", type=Path, help="Also build /api/heatmap/ JSON and write it here"
@@ -64,6 +67,7 @@ class Command(BaseCommand):
             "sample_interval_mi": opts["interval"],
             "apply_hos": not opts["no_hos"],
             "scenario": opts["scenario"],
+            "storm_count": opts["storms"],
         }
         request = AnalyzeRequestSerializer(data=payload)
         if not request.is_valid():
@@ -85,7 +89,7 @@ class Command(BaseCommand):
                     "routes": [r["geometry"]["coordinates"] for r in body["routes"]],
                     "departure_time": body["trip"]["departure_time"],
                     "load_lb": body["trip"]["load_lb"],
-                    "scenario": body["scenario"],
+                    "storms": body["storms"],
                 }
             )
             if not heatmap_request.is_valid():
@@ -98,7 +102,7 @@ class Command(BaseCommand):
                     data["routes"],
                     data["departure_time"],
                     float(data["load_lb"]),
-                    heatmap_request.scenario_object(),
+                    heatmap_request.storm_objects(),
                 )
             except ServiceError as exc:
                 raise CommandError(f"{exc.code}: {exc.message}") from exc

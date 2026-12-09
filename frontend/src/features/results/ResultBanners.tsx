@@ -1,12 +1,15 @@
 import { CloudSnow, OctagonAlert, TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Badge } from '../../components/ui/Badge';
 import { Notice } from '../../components/ui/Notice';
 import type { AnalyzeResponse } from '../../types/api';
+import { stormsOf } from '../forecast/stormEncounter';
 import { stormTiming } from './stormTiming';
 
 /** Urgent → informational: all-routes-No-Travel, provider warnings, storm-demo disclosure. */
 export function ResultBanners({ result }: { result: AnalyzeResponse }) {
   const recommended = result.routes.find((r) => r.id === result.recommendation.route_id);
+  const storms = stormsOf(result);
   return (
     <>
       {result.recommendation.all_routes_no_travel && (
@@ -18,22 +21,45 @@ export function ResultBanners({ result }: { result: AnalyzeResponse }) {
       {result.warnings.map((warning) => (
         <Notice key={warning} tone="warning" icon={<TriangleAlert />} title={warning} />
       ))}
-      {result.scenario && (
-        <Notice
-          tone="demo"
-          icon={<CloudSnow />}
-          title={
-            <span className="flex flex-wrap items-center gap-2">
-              Simulated storm active
-              <Badge tone="outline">Demo</Badge>
-            </span>
-          }
-        >
+      {storms.length === 1 && (
+        <Notice tone="demo" icon={<CloudSnow />} title={<StormTitle>Simulated storm active</StormTitle>}>
           <p>Live {result.sources.weather} forecast plus a synthetic blizzard for demonstration.</p>
-          <p className="mt-0.5 text-ink-faint">{result.scenario.description}</p>
-          <p className="mt-0.5 text-ink-muted">{stormTiming(result.scenario, result.routes)}</p>
+          <p className="mt-0.5 text-ink-faint">{storms[0].description}</p>
+          <p className="mt-0.5 text-ink-muted">{stormTiming(storms[0], result.routes)}</p>
+        </Notice>
+      )}
+      {storms.length > 1 && (
+        <Notice tone="demo" icon={<CloudSnow />} title={<StormTitle>{storms.length} simulated storms active</StormTitle>}>
+          <p>
+            Live {result.sources.weather} forecast plus {storms.length} synthetic blizzards for demonstration, one per
+            route, fastest route first.
+          </p>
+          <p className="mt-0.5 text-ink-faint">
+            Each is drawn as its own dashed circle and peaks when a truck leaving now on its route reaches it. Where two
+            overlap, the stronger one counts.
+          </p>
+          <ol className="mt-1 space-y-0.5 text-ink-muted">
+            {storms.map((storm, i) => (
+              <li key={`${storm.route_id ?? ''}${storm.peak_time}`}>
+                <span className="font-medium text-ink">
+                  Storm {i + 1}
+                  {storm.route_id ? ` on Route ${storm.route_id}` : ''}:
+                </span>{' '}
+                {stormTiming(storm, result.routes)}
+              </li>
+            ))}
+          </ol>
         </Notice>
       )}
     </>
+  );
+}
+
+function StormTitle({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {children}
+      <Badge tone="outline">Demo</Badge>
+    </span>
   );
 }

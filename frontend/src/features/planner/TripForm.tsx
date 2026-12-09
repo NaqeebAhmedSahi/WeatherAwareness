@@ -16,13 +16,14 @@ import type { ExampleTrip } from './examples';
 import {
   FIELD_ORDER,
   SAMPLE_INTERVALS,
+  STORM_COUNTS,
   departureBounds,
   formatLoadInput,
   mapServerFieldErrors,
   toAnalyzeRequest,
   validateTripForm,
 } from './formModel';
-import type { FormErrors, FormField, TripFormValues } from './formModel';
+import type { FormErrors, FormField, StormCount, TripFormValues } from './formModel';
 import { LoadWeightField } from './LoadWeightField';
 import { RouteFields } from './RouteFields';
 
@@ -30,6 +31,12 @@ const INTERVAL_OPTIONS = SAMPLE_INTERVALS.map((mi) => ({
   value: mi,
   label: `${mi} mi`,
   ariaLabel: `Every ${mi} miles`,
+}));
+
+const STORM_COUNT_OPTIONS = STORM_COUNTS.map((n) => ({
+  value: n,
+  label: String(n),
+  ariaLabel: n === 1 ? '1 storm' : `${n} storms`,
 }));
 
 interface TripFormProps {
@@ -216,6 +223,26 @@ export function TripForm({
               checked={values.stormDemo}
               onChange={(v) => update('stormDemo', v)}
             />
+            {values.stormDemo && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pl-7">
+                <div className="min-w-0">
+                  <p id="trip-storms-label" className="text-[12.5px] font-medium text-ink">
+                    Storms
+                  </p>
+                  <p id="trip-storms-desc" className="text-[11px] leading-snug text-ink-faint">
+                    One per route, fastest route first. Each gets its own circle on the map.
+                  </p>
+                </div>
+                <SegmentedControl<StormCount>
+                  aria-labelledby="trip-storms-label"
+                  aria-describedby="trip-storms-desc"
+                  options={STORM_COUNT_OPTIONS}
+                  value={values.stormCount}
+                  onChange={(v) => update('stormCount', v)}
+                  size="sm"
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>

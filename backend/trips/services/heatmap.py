@@ -8,7 +8,7 @@
   (segment-by-segment rasterisation over simplified routes — no full-grid scan).
 * Every corridor cell gets 49 hourly values (hour 0 = departure floored to the hour): the
   load-aware continuous risk score (0–4, integer part = discrete level) plus wind/rain/snow,
-  with the storm-demo overlay applied when a scenario is given.
+  with the storm-demo overlay applied when storms are given.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from django.core.cache import cache
 
 from . import geo, risk, weather
 from .domain import HeatmapGrid, HeatmapResult, LngLat, StormScenario, WeatherChoice
-from .scenario import apply_storm, storm_intensity
+from .scenario import apply_storm, strongest_intensity
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +51,11 @@ def build_heatmap(
     routes: Sequence[Sequence[LngLat]],
     departure: datetime,
     load_lb: float,
-    scenario: StormScenario | None = None,
+    storms: Sequence[StormScenario] = (),
     choice: WeatherChoice | None = None,
 ) -> HeatmapResult:
     start = departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
-    key = _cache_key(routes, start, load_lb, scenario, choice)
+    key = _cache_key(routes, start, load_lb, storms, choice)
     cached = cache.get(key)
     if cached is not None:
         logger.info("heatmap: cache hit")
@@ -72,7 +72,7 @@ def build_heatmap(
     )
     t_weather = time.perf_counter()
 
-    score, wind, rain, snow = _cell_values(centers, series_by_key, times, load_lb, scenario)
+    score, wind, rain, snow = _cell_values(centers, series_by_key, times, load_lb, storms)
     t_done = time.perf_counter()
 
     logger.info(
@@ -107,7 +107,7 @@ def _cell_values(
     series_by_key: dict[weather.GridKey, weather.HourlySeries],
     times: Sequence[datetime],
     load_lb: float,
-    scenario: StormScenario | None,
+    storms: Sequence[StormScenario],
 ) -> tuple[list[list[float]], list[list[float]], list[list[float]], list[list[float]]]:
     """Per-cell rows of 49 hourly (score, wind, rain, snow) values (~20k cell-hours).
 
@@ -115,7 +115,8 @@ def _cell_values(
     series values are read directly unless the storm overlay applies, and scores are memoised
     on exact (wind, rain, snow) inputs (forecasts repeat values a lot; the result is identical).
     """
-    storm_hours = [scenario is not None and _storm_may_reach(scenario, t) for t in times]
+    # Per hour, the storms close enough in time to matter (most hours: none).
+    storm_hours = [[s for s in storms if _storm_may_reach(s, t)] for t in times]
     indices_by_axis: dict[tuple[int, ...], list[int]] = {}
     scores: dict[tuple[float, float, float], float] = {}
     score, wind, rain, snow = [], [], [], []
@@ -129,7 +130,7 @@ def _cell_values(
             w, r, s = series.wind_mph[i], series.rain_in_hr[i], series.snow_in_hr[i]
             if storm_hours[k]:
                 boosted = apply_storm(
-                    series.sample(i), storm_intensity(scenario, lat, lng, times[k])
+                    series.sample(i), strongest_intensity(storm_hours[k], lat, lng, times[k])
                 )
                 w, r, s = boosted.wind_mph, boosted.rain_in_hr, boosted.snow_in_hr
             # Score the values exactly as reported, like checkpoints do (weather.at_report_precision).
@@ -249,7 +250,7 @@ def _cache_key(
     routes: Sequence[Sequence[LngLat]],
     start: datetime,
     load_lb: float,
-    scenario: StormScenario | None,
+    storms: Sequence[StormScenario],
     choice: WeatherChoice | None = None,
 ) -> str:
     payload = {
@@ -257,17 +258,18 @@ def _cache_key(
         "routes": [[(round(lng, 4), round(lat, 4)) for lng, lat in r] for r in routes],
         "start": start.isoformat(),
         "load": load_lb,  # exact: the load rules are strict (> 30,000 lb), so no rounding
-        "scenario": None
-        if scenario is None
-        else [
-            round(scenario.center[0], 4),
-            round(scenario.center[1], 4),
-            scenario.peak_time.isoformat(),
-            round(scenario.radius_mi, 2),
-            scenario.speed_mph,
-            scenario.bearing_deg,
-            scenario.time_sigma_h,
+        "storms": [
+            [
+                round(s.center[0], 4),
+                round(s.center[1], 4),
+                s.peak_time.isoformat(),
+                round(s.radius_mi, 2),
+                s.speed_mph,
+                s.bearing_deg,
+                s.time_sigma_h,
+            ]
+            for s in storms
         ],
     }
     digest = hashlib.sha1(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
-    return f"heatmap:v2:{digest}"
+    return f"heatmap:v3:{digest}"

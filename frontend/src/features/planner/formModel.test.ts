@@ -94,6 +94,15 @@ describe('toAnalyzeRequest', () => {
     expect(req.departure_time).toBe(new Date('2026-12-09T16:30').toISOString());
   });
 
+  it('sends the storm count only with the storm on, one storm by default', () => {
+    expect(defaultFormValues().stormCount).toBe(1);
+    expect(toAnalyzeRequest(validValues({ stormDemo: true, stormCount: 3 })).storm_count).toBe(3);
+    expect(toAnalyzeRequest(validValues({ stormDemo: false, stormCount: 3 }))).not.toHaveProperty('storm_count');
+    const back = formValuesFromRequest(toAnalyzeRequest(validValues({ stormDemo: true, stormCount: 2 })));
+    expect(back.stormCount).toBe(2);
+    expect(formValuesFromRequest({ ...toAnalyzeRequest(validValues()), storm_count: undefined }).stormCount).toBe(1);
+  });
+
   it('round-trips through formValuesFromRequest', () => {
     const req = toAnalyzeRequest(validValues({ stormDemo: true }));
     const back = formValuesFromRequest(req);
