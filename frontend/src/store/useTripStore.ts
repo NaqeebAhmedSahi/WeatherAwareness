@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { ApiError, analyzeTrip, fetchHeatmap } from '../lib/api';
 import type { AnalyzeRequest, AnalyzeResponse, HeatmapRequest, HeatmapResponse } from '../types/api';
+import { openingForecastHour } from '../features/forecast/stormEncounter';
 import { useWeatherSourceStore } from './useWeatherSourceStore';
 
 export type AsyncStatus = 'idle' | 'loading' | 'success' | 'error';
@@ -137,7 +138,14 @@ export const useTripStore = create<TripState>()((set, get) => ({
         activeCheckpoint: null,
         ...(reuseHeatmap
           ? {}
-          : { heatmap: null, heatmapStatus: 'idle' as const, heatmapError: null, forecastHour: 0, hourRouteId: null }),
+          : {
+              heatmap: null,
+              heatmapStatus: 'idle' as const,
+              heatmapError: null,
+              // With the storm on, open where the fastest route meets it (Play still starts at departure).
+              forecastHour: openingForecastHour(result, FORECAST_MAX_HOUR),
+              hourRouteId: null,
+            }),
       });
       if (!reuseHeatmap) void get().loadHeatmap();
     } catch (err) {

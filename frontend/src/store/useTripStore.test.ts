@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importActual) => {
 
 const { ApiError, analyzeTrip, fetchHeatmap } = await import('../lib/api');
 const { useTripStore } = await import('./useTripStore');
+const { openingForecastHour } = await import('../features/forecast/stormEncounter');
 const { useWeatherSourceStore } = await import('./useWeatherSourceStore');
 
 const sample = analyzeSample as unknown as AnalyzeResponse;
@@ -38,6 +39,18 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => vi.resetAllMocks());
+
+describe('analyze', () => {
+  it('opens the forecast where the fastest route meets the simulated storm, Play still from departure', async () => {
+    analyzeMock.mockResolvedValue(sample);
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    const { forecastHour, hourRouteId } = useTripStore.getState();
+    expect(forecastHour).toBe(openingForecastHour(sample, 48));
+    expect(forecastHour).toBeGreaterThan(0);
+    expect(hourRouteId).toBeNull(); // not set on any route: Play starts at the departure
+  });
+});
 
 describe('reanalyze', () => {
   it('re-runs the trip on screen, not a newer request that failed', async () => {
