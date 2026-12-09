@@ -2,7 +2,7 @@
 
 A web app that picks the **safest** of three truck routes. For each route it checks the weather at every checkpoint **for the hour the truck will actually be there**, applies load-aware wind rules, and weighs the risk against travel time.
 
-> **Live app:** _TODO: hosted URL_ · **Walkthrough video:** _TODO: Loom URL_
+> **Live app:** https://weather-aware-truck-routing-production-bb3df6ab.up.railway.app/ · **Walkthrough video:** _TODO: Loom URL_
 
 ![Denver to Salt Lake City with the simulated storm: Route B is recommended over the faster I-80 route](screenshots/desktop.png)
 
