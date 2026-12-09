@@ -32,7 +32,16 @@ describe('theme and basemap preferences', () => {
     usePrefsStore.getState().setTheme('light');
     usePrefsStore.getState().setBasemap('streets');
     const saved = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? '{}');
-    expect(saved.state).toEqual({ theme: 'light', basemap: 'streets' });
+    expect(saved.state).toEqual({ theme: 'light', basemap: 'streets', playMode: 'trip', playSteps: 20 });
+  });
+
+  it('plays the selected route’s trip in 20 steps by default, and saves a change', () => {
+    expect(usePrefsStore.getState()).toMatchObject({ playMode: 'trip', playSteps: 20 });
+    usePrefsStore.getState().setPlayMode('forecast');
+    usePrefsStore.getState().setPlaySteps(10);
+    usePrefsStore.getState().setPlaySteps(-3);
+    const saved = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? '{}');
+    expect(saved.state).toMatchObject({ playMode: 'forecast', playSteps: 2 });
   });
 
   it('mirrors the theme onto <html> and follows changes', () => {

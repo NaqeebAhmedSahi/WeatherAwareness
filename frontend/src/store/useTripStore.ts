@@ -40,8 +40,12 @@ interface TripState {
   heatmap: HeatmapResponse | null;
   heatmapVisible: boolean;
   heatmapMetric: HeatmapMetric;
-  /** Hours after departure (0–48) shown on the heatmap / truck-position marker. */
+  /** Hours after departure (0–48) shown on the heatmap / truck-position marker. Fractional
+   * during trip playback (15-minute steps); the heatmap shows the nearest whole hour. */
   forecastHour: number;
+  /** The route whose trip `forecastHour` was set on (by scrubbing, a jump or playback). Play
+   * resumes from the current hour only on that route, and starts any other at its departure. */
+  hourRouteId: string | null;
   isPlaying: boolean;
 
   /** Plan a trip. It always uses the weather source saved in the settings. */
@@ -103,6 +107,7 @@ export const useTripStore = create<TripState>()((set, get) => ({
   heatmapVisible: true,
   heatmapMetric: 'risk',
   forecastHour: 0,
+  hourRouteId: null,
   isPlaying: false,
 
   analyze: async (trip) => {
@@ -132,7 +137,7 @@ export const useTripStore = create<TripState>()((set, get) => ({
         activeCheckpoint: null,
         ...(reuseHeatmap
           ? {}
-          : { heatmap: null, heatmapStatus: 'idle' as const, heatmapError: null, forecastHour: 0 }),
+          : { heatmap: null, heatmapStatus: 'idle' as const, heatmapError: null, forecastHour: 0, hourRouteId: null }),
       });
       if (!reuseHeatmap) void get().loadHeatmap();
     } catch (err) {
@@ -177,11 +182,16 @@ export const useTripStore = create<TripState>()((set, get) => ({
     }
   },
 
-  selectRoute: (id) => set({ selectedRouteId: id, activeCheckpoint: null }),
+  // Switching route mid-play carries the clock over, so playback continues along the new route.
+  selectRoute: (id) =>
+    set((s) => ({ selectedRouteId: id, activeCheckpoint: null, ...(s.isPlaying ? { hourRouteId: id } : {}) })),
   hoverRoute: (id) => set({ hoveredRouteId: id }),
   setActiveCheckpoint: (cp) => set({ activeCheckpoint: cp }),
   setForecastHour: (hour) =>
-    set({ forecastHour: Math.max(0, Math.min(FORECAST_MAX_HOUR, Math.round(hour))) }),
+    set((s) => ({
+      forecastHour: Number.isFinite(hour) ? Math.max(0, Math.min(FORECAST_MAX_HOUR, hour)) : 0,
+      hourRouteId: s.selectedRouteId,
+    })),
   setPlaying: (playing) => set({ isPlaying: playing }),
   setHeatmapVisible: (visible) => set({ heatmapVisible: visible }),
   setHeatmapMetric: (metric) => set({ heatmapMetric: metric }),
@@ -200,6 +210,7 @@ export const useTripStore = create<TripState>()((set, get) => ({
       heatmapStatus: 'idle',
       heatmapError: null,
       forecastHour: 0,
+      hourRouteId: null,
       isPlaying: false,
     });
   },

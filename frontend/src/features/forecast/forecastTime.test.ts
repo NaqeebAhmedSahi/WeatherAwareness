@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compassPoint, forecastOriginMs, forecastValueText, hourOfTime, timeAtHour } from './forecastTime';
+import { compassPoint, forecastOriginMs, forecastValueText, formatHourOffset, hourOfTime, timeAtHour } from './forecastTime';
 
 describe('forecast clock', () => {
   it('uses the heatmap start, else departure floored to the hour', () => {
@@ -18,6 +18,16 @@ describe('forecast clock', () => {
     expect(forecastValueText(origin, 6)).toMatch(/^Departure plus 6 hours, /);
     expect(forecastValueText(origin, 1)).toMatch(/^Departure plus 1 hour, /);
     expect(forecastValueText(origin, 0)).toMatch(/^Departure, /);
+    // Trip playback moves in 15-minute steps.
+    expect(forecastValueText(origin, 6.25)).toMatch(/^Departure plus 6 hours 15 minutes, /);
+    expect(forecastValueText(origin, 0.5)).toMatch(/^Departure plus 30 minutes, /);
+  });
+
+  it('writes hour offsets, with minutes during playback', () => {
+    expect(formatHourOffset(0)).toBe('+0 h');
+    expect(formatHourOffset(6)).toBe('+6 h');
+    expect(formatHourOffset(6.25)).toBe('+6 h 15 m');
+    expect(formatHourOffset(9.999)).toBe('+10 h');
   });
 
   it('names compass points', () => {

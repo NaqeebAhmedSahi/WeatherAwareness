@@ -2,7 +2,7 @@
  * Where is the truck at a given time? Piecewise-linear trip clock built from the checkpoint ETAs
  * plus HOS rest windows (the truck holds its mile while resting).
  */
-import type { RestStop, RiskLevel, Route } from '../../types/api';
+import type { Checkpoint, RestStop, RiskLevel, Route } from '../../types/api';
 
 export interface TripKnot {
   t: number;
@@ -92,4 +92,35 @@ export function riskOverTime(route: ClockInput): RiskSpan[] {
     else spans.push({ from, to, level: cp.risk.level });
   }
   return spans;
+}
+
+/** The checkpoint whose stretch of road contains `mile` (each mile belongs to its nearest checkpoint). */
+export function checkpointAtMile(route: Pick<Route, 'checkpoints'>, mile: number): Checkpoint | null {
+  return route.checkpoints.find((c) => mile >= c.segment_start_mi && mile <= c.segment_end_mi) ?? null;
+}
+
+export interface TruckHazard {
+  level: RiskLevel;
+  /** The factor(s) behind the level, e.g. "Snow 3.40 in/hr · Wind 58 mph". */
+  text: string;
+}
+
+/**
+ * What the truck is driving through right now, when it is Moderate or worse: the checkpoint's
+ * level and the weather factors that set it. These are the same values, read at the same ETA,
+ * that the route was rated on.
+ */
+export function truckHazard(route: Pick<Route, 'checkpoints'>, state: TruckState): TruckHazard | null {
+  if (state.status !== 'driving') return null;
+  const cp = checkpointAtMile(route, state.mile);
+  if (!cp || cp.risk.level === 'low') return null;
+  const { risk, weather } = cp;
+  const parts: string[] = [];
+  if (risk.snow_level === risk.level) parts.push(`Snow ${weather.snow_in_hr.toFixed(2)} in/hr`);
+  if (risk.rain_level === risk.level) parts.push(`Rain ${weather.rain_in_hr.toFixed(2)} in/hr`);
+  if (risk.wind_level_with_load === risk.level) {
+    const heavy = risk.wind_level_with_load !== risk.wind_level;
+    parts.push(`Wind ${Math.round(weather.wind_mph)} mph${heavy ? ' + heavy load' : ''}`);
+  }
+  return { level: risk.level, text: parts.join(' · ') };
 }

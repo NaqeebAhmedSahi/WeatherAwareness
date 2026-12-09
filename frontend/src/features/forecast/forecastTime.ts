@@ -19,8 +19,25 @@ export const timeAtHour = (originMs: number, hour: number): number => originMs +
 export const hourOfTime = (originMs: number, iso: string | number): number =>
   ((typeof iso === 'number' ? iso : Date.parse(iso)) - originMs) / HOUR_MS;
 
-/** "+6 h" (or "+0 h"). */
-export const formatHourOffset = (hour: number): string => `+${Math.round(hour)} h`;
+/** Whole hours and leftover minutes of a fractional hour offset (to the nearest minute). */
+const splitHours = (hour: number): [number, number] => {
+  const minutes = Math.max(0, Math.round(hour * 60));
+  return [Math.floor(minutes / 60), minutes % 60];
+};
+
+/** "+6 h", "+0 h", or "+6 h 15 m" during trip playback. */
+export const formatHourOffset = (hour: number): string => {
+  const [h, m] = splitHours(hour);
+  return m ? `+${h} h ${m} m` : `+${h} h`;
+};
+
+/** "6 hours", "1 hour", "6 hours 15 minutes", "15 minutes". */
+const spokenOffset = (hour: number): string => {
+  const [h, m] = splitHours(hour);
+  const hours = `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  if (!m) return hours;
+  return h ? `${hours} ${m} minutes` : `${m} minutes`;
+};
 
 const spokenFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' });
 
@@ -36,7 +53,7 @@ export function forecastLabel(originMs: number, hour: number): string {
 export function forecastValueText(originMs: number, hour: number): string {
   const when = spokenFmt.format(new Date(timeAtHour(originMs, hour)));
   if (hour === 0) return `Departure, ${when}`;
-  return `Departure plus ${hour} ${hour === 1 ? 'hour' : 'hours'}, ${when}`;
+  return `Departure plus ${spokenOffset(hour)}, ${when}`;
 }
 
 /** Short marker label, e.g. "+6 h · 3:00 PM". */
@@ -48,3 +65,32 @@ const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', '
 /** 70° → "ENE". */
 export const compassPoint = (bearingDeg: number): string =>
   COMPASS[Math.round((((bearingDeg % 360) + 360) % 360) / 22.5) % 16];
+
+const KEY_STEP_H = 0.25;
+const PAGE_STEP_H = 6;
+
+/**
+ * Where an arrow, Page or Home/End key moves the forecast slider from `hour` (0 to `maxHour`),
+ * or null for other keys. Arrows move on a 15-minute grid, whatever the current hour.
+ */
+export function keyTarget(key: string, hour: number, maxHour: number): number | null {
+  const q = hour / KEY_STEP_H;
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return (Math.floor(q + 1e-6) + 1) * KEY_STEP_H;
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return (Math.ceil(q - 1e-6) - 1) * KEY_STEP_H;
+    case 'PageUp':
+      return hour + PAGE_STEP_H;
+    case 'PageDown':
+      return hour - PAGE_STEP_H;
+    case 'Home':
+      return 0;
+    case 'End':
+      return maxHour;
+    default:
+      return null;
+  }
+}

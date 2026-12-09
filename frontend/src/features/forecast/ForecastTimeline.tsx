@@ -13,21 +13,23 @@ import type { SegmentOption } from '../../components/ui/SegmentedControl';
 import { riskSwatchStyle } from '../../components/ui/riskStyle';
 import { formatDayTime, formatTime } from '../../lib/format';
 import { RISK_LABEL } from '../../lib/risk';
+import { usePrefsStore } from '../../store/usePrefsStore';
 import { FORECAST_MAX_HOUR, selectSelectedRoute, useTripStore } from '../../store/useTripStore';
 import type { HeatmapMetric } from '../../store/useTripStore';
 import type { AnalyzeResponse, Route } from '../../types/api';
-import { riskOverTime, truckStateAt } from '../map/truck';
+import { checkpointAtMile, riskOverTime, truckStateAt } from '../map/truck';
 import {
   forecastLabel,
   forecastOriginMs,
   forecastValueText,
   formatHourOffset,
   hourOfTime,
+  keyTarget,
   timeAtHour,
 } from './forecastTime';
+import { PLAY_STEP_OPTIONS, playbackDelay, playbackFrames, playbackStart, playbackStep } from './playback';
+import type { PlayMode } from './playback';
 
-/** One forecast hour per tick while playing (≈ 20 s for the full 48 h). */
-export const PLAY_INTERVAL_MS = 400;
 const TICKS = [0, 6, 12, 18, 24, 30, 36, 42, 48];
 
 const METRIC_NAME: Record<HeatmapMetric, string> = { risk: 'Risk', wind: 'Wind', rain: 'Rain', snow: 'Snow' };
@@ -36,6 +38,11 @@ const METRIC_OPTIONS: SegmentOption<HeatmapMetric>[] = [
   { value: 'wind', label: 'Wind' },
   { value: 'rain', label: 'Rain' },
   { value: 'snow', label: 'Snow' },
+];
+
+const MODE_OPTIONS: SegmentOption<PlayMode>[] = [
+  { value: 'trip', label: 'Trip', ariaLabel: 'Selected route’s trip' },
+  { value: 'forecast', label: '48\u00a0h', ariaLabel: 'Whole 48-hour forecast' },
 ];
 
 const pct = (hour: number) => `${(Math.max(0, Math.min(FORECAST_MAX_HOUR, hour)) / FORECAST_MAX_HOUR) * 100}%`;
@@ -54,30 +61,51 @@ function TimelinePanel({ result }: { result: AnalyzeResponse }) {
   const heatmapStatus = useTripStore((s) => s.heatmapStatus);
   const heatmapStart = useTripStore((s) => s.heatmap?.start_time ?? null);
   const route = useTripStore(selectSelectedRoute);
+  const onThisTrip = useTripStore((s) => s.hourRouteId === s.selectedRouteId);
+  const mode = usePrefsStore((s) => s.playMode);
+  const steps = usePrefsStore((s) => s.playSteps);
   const { setForecastHour, setPlaying } = useTripStore.getState();
   const originMs = forecastOriginMs(result.trip.departure_time, heatmapStart);
   const sliderId = useId();
   const descId = useId();
 
-  // Playback: advance one hour per tick, stop at +48 h.
+  // Playback walks a list of forecast hours (see playback.ts). In Trip mode, Play on a route other
+  // than the one the hour was set on starts at its departure, and picking another route while
+  // playing carries on along the new one (see selectRoute).
+  const frames = useMemo(() => playbackFrames(mode, route, originMs, steps), [mode, route, originMs, steps]);
   useEffect(() => {
     if (!isPlaying) return;
-    const s = useTripStore.getState();
-    if (s.forecastHour >= FORECAST_MAX_HOUR) s.setForecastHour(0);
-    const id = window.setInterval(() => {
+    const st0 = useTripStore.getState();
+    const playing = selectSelectedRoute(st0);
+    const resume = mode === 'forecast' || st0.hourRouteId === st0.selectedRouteId;
+    st0.setForecastHour(playbackStart(st0.forecastHour, frames, resume));
+    const delay = (hour: number) => playbackDelay(mode, playing, originMs, hour, frames);
+    let timer = 0;
+    const tick = () => {
       const st = useTripStore.getState();
-      const next = st.forecastHour + 1;
+      const { next, done } = playbackStep(st.forecastHour, frames);
       st.setForecastHour(next);
-      if (next >= FORECAST_MAX_HOUR) st.setPlaying(false);
-    }, PLAY_INTERVAL_MS);
-    return () => window.clearInterval(id);
-  }, [isPlaying]);
+      if (done) st.setPlaying(false);
+      else timer = window.setTimeout(tick, delay(next));
+    };
+    timer = window.setTimeout(tick, delay(useTripStore.getState().forecastHour));
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, frames, mode, originMs]);
+  const finished = (mode === 'forecast' || onThisTrip) && hour >= frames[frames.length - 1];
 
+  // The range input takes any value (trip steps can be minutes apart), so the keys move it on a
+  // 15-minute grid here rather than the browser's own step.
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === ' ') {
       e.preventDefault();
       setPlaying(!isPlaying);
+      return;
     }
+    const target = keyTarget(e.key, hour, FORECAST_MAX_HOUR);
+    if (target == null) return;
+    e.preventDefault();
+    if (isPlaying) setPlaying(false);
+    setForecastHour(target);
   };
 
   const markers = useMemo(() => (route ? routeMarkers(route, originMs, result) : null), [route, originMs, result]);
@@ -85,18 +113,18 @@ function TimelinePanel({ result }: { result: AnalyzeResponse }) {
   return (
     <section
       aria-label="Forecast timeline"
-      className="pointer-events-auto rounded-panel border border-line bg-surface-900/90 px-3 pb-2 pt-2.5 shadow-panel backdrop-blur-md sm:px-4"
+      className="@container pointer-events-auto rounded-panel border border-line bg-surface-900/90 px-3 pb-2 pt-2.5 shadow-panel backdrop-blur-md sm:px-4"
     >
       <div className="flex items-center gap-2.5 sm:gap-3">
         <button
           type="button"
           onClick={() => setPlaying(!isPlaying)}
-          aria-label={isPlaying ? 'Pause forecast playback' : hour >= FORECAST_MAX_HOUR ? 'Replay forecast' : 'Play forecast'}
+          aria-label={isPlaying ? 'Pause forecast playback' : finished ? 'Replay forecast' : 'Play forecast'}
           className="grid size-8 flex-none place-items-center rounded-full bg-accent-500 text-on-accent shadow-[0_1px_0_0_rgb(255_255_255/0.25)_inset] transition-colors hover:bg-accent-hover active:bg-accent-600"
         >
           {isPlaying ? (
             <Pause aria-hidden className="size-3.5 fill-current" />
-          ) : hour >= FORECAST_MAX_HOUR ? (
+          ) : finished ? (
             <RotateCcw aria-hidden className="size-3.5" strokeWidth={2.5} />
           ) : (
             <Play aria-hidden className="ml-0.5 size-3.5 fill-current" />
@@ -113,6 +141,7 @@ function TimelinePanel({ result }: { result: AnalyzeResponse }) {
           <StatusLine route={route} originMs={originMs} hour={hour} />
         </div>
 
+        <PlaybackControls />
         <HeatmapControls />
       </div>
 
@@ -132,7 +161,7 @@ function TimelinePanel({ result }: { result: AnalyzeResponse }) {
           type="range"
           min={0}
           max={FORECAST_MAX_HOUR}
-          step={1}
+          step="any"
           value={hour}
           onChange={(e) => {
             if (isPlaying) setPlaying(false);
@@ -146,7 +175,8 @@ function TimelinePanel({ result }: { result: AnalyzeResponse }) {
       </div>
       {TICK_LABELS}
       <p id={descId} className="sr-only">
-        {markers?.description} Press Space to play or pause.
+        {markers?.description} Press Space to play or pause{' '}
+        {mode === 'trip' ? 'the selected route’s trip.' : 'the 48-hour forecast.'}
       </p>
     </section>
   );
@@ -176,6 +206,67 @@ const TICK_LABELS = (
   </div>
 );
 
+const selectClass =
+  'h-7 appearance-none rounded-lg border border-line bg-surface-950/70 pl-2 pr-6 text-[12px] font-medium text-ink disabled:opacity-50';
+
+/** Play mode (selected route's trip or the whole 48 h forecast) and, for a trip, its step count. */
+const PlaybackControls = memo(function PlaybackControls() {
+  const mode = usePrefsStore((s) => s.playMode);
+  const steps = usePrefsStore((s) => s.playSteps);
+  const { setPlayMode, setPlaySteps } = usePrefsStore.getState();
+  const stepOptions = PLAY_STEP_OPTIONS.includes(steps as (typeof PLAY_STEP_OPTIONS)[number])
+    ? PLAY_STEP_OPTIONS
+    : [...PLAY_STEP_OPTIONS, steps].sort((a, b) => a - b);
+  return (
+    <>
+      <SegmentedControl
+        size="sm"
+        options={MODE_OPTIONS}
+        value={mode}
+        onChange={setPlayMode}
+        aria-label="Play"
+        className="flex-none @max-3xl:hidden"
+      />
+      {mode === 'trip' && (
+        <label className="relative flex-none @max-3xl:hidden" title="Equal slices of the route’s distance">
+          <span className="sr-only">Trip steps</span>
+          <select value={steps} onChange={(e) => setPlaySteps(Number(e.target.value))} className={selectClass}>
+            {stepOptions.map((n) => (
+              <option key={n} value={n}>
+                {n} steps
+              </option>
+            ))}
+          </select>
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-faint" />
+        </label>
+      )}
+      {/* Narrow timeline: one picker for both, so the hour label keeps its row. */}
+      <label className="relative flex-none @3xl:hidden">
+        <span className="sr-only">Play</span>
+        <select
+          value={mode === 'trip' ? String(steps) : 'forecast'}
+          onChange={(e) => {
+            if (e.target.value === 'forecast') setPlayMode('forecast');
+            else {
+              setPlayMode('trip');
+              setPlaySteps(Number(e.target.value));
+            }
+          }}
+          className={selectClass}
+        >
+          {stepOptions.map((n) => (
+            <option key={n} value={n}>
+              Trip · {n}
+            </option>
+          ))}
+          <option value="forecast">48 h</option>
+        </select>
+        <ChevronDown aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-faint" />
+      </label>
+    </>
+  );
+});
+
 /** Metric picker + heatmap on/off. Own subscriptions, so it doesn't re-render per forecast hour. */
 const HeatmapControls = memo(function HeatmapControls() {
   const metric = useTripStore((s) => s.heatmapMetric);
@@ -191,16 +282,16 @@ const HeatmapControls = memo(function HeatmapControls() {
         onChange={setHeatmapMetric}
         aria-label="Heatmap metric"
         disabled={heatmapStatus !== 'success'}
-        className="flex-none max-sm:hidden"
+        className="flex-none @max-3xl:hidden"
       />
-      {/* Phones: a native picker keeps the hour label readable on one row. */}
-      <label className="relative flex-none sm:hidden">
+      {/* Narrow timeline: a native picker keeps the hour label readable on one row. */}
+      <label className="relative flex-none @3xl:hidden">
         <span className="sr-only">Heatmap metric</span>
         <select
           value={metric}
           onChange={(e) => setHeatmapMetric(e.target.value as HeatmapMetric)}
           disabled={heatmapStatus !== 'success'}
-          className="h-7 appearance-none rounded-lg border border-line bg-surface-950/70 pl-2 pr-6 text-[12px] font-medium text-ink disabled:opacity-50"
+          className={selectClass}
         >
           {METRIC_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -222,8 +313,8 @@ const HeatmapControls = memo(function HeatmapControls() {
         )}
       >
         {heatmapVisible ? <Eye aria-hidden className="size-3.5" /> : <EyeOff aria-hidden className="size-3.5" />}
-        <span className="hidden sm:inline">Heatmap</span>
-        <span className="sr-only sm:hidden">Weather heatmap</span>
+        <span className="hidden @3xl:inline">Heatmap</span>
+        <span className="sr-only @3xl:hidden">Weather heatmap</span>
       </button>
     </>
   );
@@ -258,7 +349,7 @@ function StatusLine({ route, originMs, hour }: { route: Route | null; originMs: 
   if (!route) return <p className="h-4" />;
 
   const truck = truckStateAt(route, timeAtHour(originMs, hour));
-  const cp = route.checkpoints.find((c) => truck.mile >= c.segment_start_mi && truck.mile <= c.segment_end_mi);
+  const cp = checkpointAtMile(route, truck.mile);
   const mile = Math.round(truck.mile);
   // [full text, phone text]
   let text: [string, string];

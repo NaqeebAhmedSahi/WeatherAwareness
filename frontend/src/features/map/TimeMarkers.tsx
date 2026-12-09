@@ -6,6 +6,9 @@ import clsx from 'clsx';
 import { CloudSnow, Truck } from 'lucide-react';
 import type { GeoJSONSource } from 'maplibre-gl';
 import { useEffect, useMemo } from 'react';
+import { riskMix, riskSwatchStyle, riskTintStyle } from '../../components/ui/riskStyle';
+import { formatTime } from '../../lib/format';
+import { RISK_LABEL } from '../../lib/risk';
 import { selectSelectedRoute, useTripStore } from '../../store/useTripStore';
 import { compassPoint, forecastOriginMs, timeAtHour, truckClockLabel } from '../forecast/forecastTime';
 import { circleRing, pointAtMile, stormStateAt } from './geometry';
@@ -13,7 +16,8 @@ import { SRC } from './mapLayers';
 import { useMapApi } from './MapContext';
 import { MapMarker } from './MapPortals';
 import { routeModel } from './routeModel';
-import { truckStateAt } from './truck';
+import { truckHazard, truckStateAt } from './truck';
+import type { TruckHazard } from './truck';
 import { useEdgeSide } from './useEdgeSide';
 
 const useForecastOrigin = () => {
@@ -30,6 +34,9 @@ const TRUCK_BADGE = (
   </span>
 );
 
+/** How long the truck stays parked at the destination after arriving. */
+const PARKED_AFTER_ARRIVAL_MS = 30 * 60_000;
+
 export function TruckMarker() {
   const result = useTripStore((s) => s.result);
   const route = useTripStore(selectSelectedRoute);
@@ -37,34 +44,77 @@ export function TruckMarker() {
   const originMs = useForecastOrigin();
   if (!result || !route || originMs == null) return null;
 
-  const state = truckStateAt(route, timeAtHour(originMs, hour));
+  const now = timeAtHour(originMs, hour);
+  const state = truckStateAt(route, now);
   const measure = routeModel(result).measures[route.id];
   const lngLat = state.rest ? ([state.rest.lng, state.rest.lat] as [number, number]) : pointAtMile(measure, state.mile);
-  // On the map only while the truck is on the road; the timeline reports "not departed"/"arrived".
-  const hidden = state.status === 'not_departed' || state.status === 'arrived';
+  // Waits at the origin before departure and stays parked at the destination for a while after
+  // arriving, so trip playback starts and ends with the truck in view.
+  const hidden = state.status === 'arrived' && now - Date.parse(route.arrival_time) > PARKED_AFTER_ARRIVAL_MS;
+  const note =
+    state.status === 'resting'
+      ? 'on break'
+      : state.status === 'arrived'
+        ? 'arrived'
+        : state.status === 'not_departed'
+          ? `departs ${formatTime(route.departure_time)}`
+          : null;
 
   return (
     <MapMarker key={route.id} lngLat={lngLat} zIndex={6} hidden={hidden} passThrough>
-      <TruckBadge lngLat={lngLat} label={truckClockLabel(originMs, hour)} resting={state.status === 'resting'} />
+      <TruckBadge
+        lngLat={lngLat}
+        label={truckClockLabel(originMs, hour)}
+        note={note}
+        hazard={truckHazard(route, state)}
+      />
     </MapMarker>
   );
 }
 
-/** The icon is centred on the truck's position; the clock label floats above, kept on screen. */
-function TruckBadge({ lngLat, label, resting }: { lngLat: [number, number]; label: string; resting: boolean }) {
+/**
+ * The icon is centred on the truck's position. The clock label floats above and, while the
+ * truck drives through Moderate or worse conditions, a risk label sits below. Both stay on screen.
+ */
+function TruckBadge({
+  lngLat,
+  label,
+  note,
+  hazard,
+}: {
+  lngLat: [number, number];
+  label: string;
+  note: string | null;
+  hazard: TruckHazard | null;
+}) {
   const edge = useEdgeSide(lngLat, 64);
+  const align = edge === 'right' ? 'right-0' : edge === 'left' ? 'left-0' : 'left-1/2 -translate-x-1/2';
   return (
     <div className="wx-truck pointer-events-none relative grid place-items-center" aria-hidden>
       <span
         className={clsx(
           'tabular absolute bottom-full mb-2 whitespace-nowrap rounded-md border border-accent-500/45 bg-surface-900/95 px-1.5 py-0.5 text-[11px] font-medium text-ink shadow-[0_4px_12px_rgb(0_0_0/0.5)]',
-          edge === 'right' ? 'right-0' : edge === 'left' ? 'left-0' : 'left-1/2 -translate-x-1/2',
+          align,
         )}
       >
         {label}
-        {resting && <span className="text-sky-200 light:text-sky-700"> · on break</span>}
+        {note && <span className="text-sky-200 light:text-sky-700"> · {note}</span>}
       </span>
       {TRUCK_BADGE}
+      {hazard && (
+        <span
+          className={clsx(
+            'absolute top-full mt-2 flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] font-semibold shadow-[0_4px_12px_rgb(0_0_0/0.5)]',
+            align,
+          )}
+          // Solid (not see-through) so it reads over any basemap and the heatmap.
+          style={{ ...riskTintStyle(hazard.level, 26), backgroundColor: riskMix(hazard.level, 22, 'var(--color-surface-900)') }}
+        >
+          <span className="size-2 flex-none rounded-full" style={riskSwatchStyle(hazard.level)} />
+          {RISK_LABEL[hazard.level]}
+          {hazard.text && <span className="font-medium text-ink"> · {hazard.text}</span>}
+        </span>
+      )}
     </div>
   );
 }
