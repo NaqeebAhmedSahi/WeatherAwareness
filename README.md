@@ -44,13 +44,14 @@ This app answers one question: **which route should this truck take, leaving at 
 
 | Area | What you get |
 |---|---|
-| Trip form | Place autocomplete, departure date and time in your time zone, load weight, checkpoint interval (10 / 25 / 50 mi), driver hours of service on or off, one-click example trips |
+| Trip form | Place autocomplete, a calendar and time picker for the departure in your time zone (from 1 hour ago to 7 days ahead), load weight, checkpoint interval (10 / 25 / 50 mi), driver hours of service on or off, one-click example trips |
 | Routes | Up to 3 distinct real road routes. If the road network only offers fewer, the app shows what exists and says so |
 | Checkpoints | ETA, forecast hour, wind, gusts, rain, snow, temperature, risk level and the reasons for it |
 | Recommendation | Ranked routes with a headline such as "Route B avoids 100.0 mi of No Travel conditions for +45 min" and the reasons behind it |
 | Route cards | Distance, total time, rest stops and a risk ribbon showing where along the route the risk is |
 | Map | Routes coloured by risk, route labels, checkpoint popups, origin and destination conditions, rest stop markers, the truck's position at any hour |
-| Heatmap | Corridor grid with 49 hourly frames (0 to 48 h), a slider and play button, and risk, wind, rain or snow views |
+| Heatmap | Corridor grid with 49 hourly frames (0 to 48 h), a slider, and risk, wind, rain or snow views |
+| Trip playback | A Trip / 48 h switch. Trip drives the truck along the selected route, any route, from departure to arrival in a chosen number of equal distance steps (5 to 80), so even a trip under an hour shows each change. It holds longer in High, Severe or No Travel conditions and shows a label such as "No Travel · Wind 58 mph", so you can see why a route was not recommended. 48 h sweeps the whole forecast hour by hour. The choice is remembered in the browser |
 | Display | Night and day themes, four map styles (Dark, Light, Streets, Satellite). The choice is remembered in the browser |
 | Weather source | A settings dialog to pick the forecast provider: Automatic, a keyless one (Open-Meteo, MET Norway) or a keyed one with your own API key, which can be tested before saving. The panel shows which provider served the trip |
 | Mobile | The map fills the screen and the trip panel is a bottom sheet with a grab handle. Drag or tap it to switch between a peek, half screen and full screen |
@@ -114,7 +115,7 @@ flowchart LR
 
 | Layer | Choice | Why |
 |---|---|---|
-| Frontend | React 19, Vite, TypeScript (strict), Tailwind CSS v4, Zustand | Fast and typed. Narrow store selectors keep the map from re-rendering |
+| Frontend | React 19, Vite, TypeScript (strict), Tailwind CSS v4, Zustand, react-day-picker | Fast and typed. Narrow store selectors keep the map from re-rendering |
 | Map | MapLibre GL with CARTO Dark Matter, Positron and Voyager styles, and Esri World Imagery | WebGL rendering and smooth pan and zoom, with no API key |
 | Backend | Django 5.2 + Django REST Framework | Stateless JSON API. No database needed |
 | Routing | OSRM (`router.project-osrm.org`) | Free and keyless. Returns alternatives and per-segment timings |

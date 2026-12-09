@@ -2,7 +2,7 @@ import { ArrowRight, CloudSnow, Timer } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Button } from '../../components/ui/Button';
-import { Field, Input } from '../../components/ui/Field';
+import { Field } from '../../components/ui/Field';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Spinner } from '../../components/ui/Spinner';
 import { SwitchRow } from '../../components/ui/Switch';
@@ -10,6 +10,7 @@ import { localZoneAbbr, shortPlaceLabel } from '../../lib/format';
 import type { AppError } from '../../store/useTripStore';
 import type { AnalyzeRequest, PlaceQuery, SampleInterval } from '../../types/api';
 import { AnalyzeErrorCard } from './AnalyzeErrorCard';
+import { DeparturePicker } from './DeparturePicker';
 import { EXAMPLE_LOAD_LB, EXAMPLE_TRIPS } from './examples';
 import type { ExampleTrip } from './examples';
 import {
@@ -64,7 +65,7 @@ export function TripForm({
 
   const originRef = useRef<HTMLInputElement>(null);
   const destinationRef = useRef<HTMLInputElement>(null);
-  const departureRef = useRef<HTMLInputElement>(null);
+  const departureRef = useRef<HTMLButtonElement>(null);
   const loadRef = useRef<HTMLInputElement>(null);
 
   // Zone of the chosen departure (it can differ from today's across a DST change).
@@ -163,15 +164,13 @@ export function TripForm({
           error={errorFor('departure')}
         >
           {(control) => (
-            <Input
+            <DeparturePicker
               {...control}
-              ref={departureRef}
-              type="datetime-local"
+              buttonRef={departureRef}
               min={bounds.min}
               max={bounds.max}
               value={values.departure}
-              onChange={(e) => update('departure', e.target.value, 'departure')}
-              className="tabular scheme-dark"
+              onChange={(v) => update('departure', v, 'departure')}
             />
           )}
         </Field>
