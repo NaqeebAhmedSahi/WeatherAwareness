@@ -1,0 +1,231 @@
+{
+ "Milwaukee, WI": {
+  "type": "FeatureCollection",
+  "features": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -87.9090751,
+      43.0386475
+     ]
+    },
+    "properties": {
+     "name": "Milwaukee",
+     "county": "Milwaukee County",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "city",
+     "osm_key": "place",
+     "osm_value": "city"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -87.5807546,
+      43.0180325
+     ]
+    },
+    "properties": {
+     "name": "Milwaukee County",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "county",
+     "osm_key": "boundary",
+     "osm_value": "administrative"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -87.8819425,
+      43.077639
+     ]
+    },
+    "properties": {
+     "name": "University of Wisconsin-Milwaukee",
+     "housenumber": "2200",
+     "street": "East Kenwood Boulevard",
+     "city": "Milwaukee",
+     "county": "Milwaukee County",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "amenity",
+     "osm_value": "university"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -87.8970583,
+      43.0398098
+     ]
+    },
+    "properties": {
+     "name": "Milwaukee Art Museum",
+     "housenumber": "700",
+     "street": "North Art Museum Drive",
+     "city": "Milwaukee",
+     "county": "Milwaukee County",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "tourism",
+     "osm_value": "gallery"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -87.8972578,
+      42.9465423
+     ]
+    },
+    "properties": {
+     "name": "Milwaukee Mitchell International Airport",
+     "housenumber": "5300",
+     "street": "South Howell Avenue",
+     "city": "Milwaukee",
+     "county": "Milwaukee County",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "aeroway",
+     "osm_value": "aerodrome"
+    }
+   }
+  ]
+ },
+ "Madison, WI": {
+  "type": "FeatureCollection",
+  "features": [
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -89.3841663,
+      43.07469
+     ]
+    },
+    "properties": {
+     "name": "Madison",
+     "county": "Dane",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "city",
+     "osm_key": "place",
+     "osm_value": "city"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -89.4309587,
+      43.0802745
+     ]
+    },
+    "properties": {
+     "name": "University of Wisconsin-Madison",
+     "street": "North Brooks Street",
+     "city": "Madison",
+     "county": "Dane",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "amenity",
+     "osm_value": "university"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -89.3266291,
+      42.9066933
+     ]
+    },
+    "properties": {
+     "name": "Madison International Speedway",
+     "housenumber": "1122",
+     "street": "Sunrise Road",
+     "city": "Oregon",
+     "county": "Dane",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "leisure",
+     "osm_value": "sports_centre"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -89.3955859,
+      43.0377191
+     ]
+    },
+    "properties": {
+     "name": "Madison Area Technical College-Goodman South Campus",
+     "housenumber": "2429",
+     "street": "Perry Street",
+     "city": "Madison",
+     "county": "Dane",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "amenity",
+     "osm_value": "college"
+    }
+   },
+   {
+    "type": "Feature",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -89.3889084,
+      43.0745214
+     ]
+    },
+    "properties": {
+     "name": "Madison Museum of Contemporary Art",
+     "housenumber": "227",
+     "street": "State Street",
+     "city": "Madison",
+     "county": "Dane",
+     "state": "Wisconsin",
+     "country": "United States",
+     "countrycode": "US",
+     "type": "house",
+     "osm_key": "tourism",
+     "osm_value": "museum"
+    }
+   }
+  ]
+ }
+}

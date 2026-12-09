@@ -1,0 +1,141 @@
+[
+ {
+  "latitude": 43.0615,
+  "longitude": -87.88324,
+  "generationtime_ms": 0.1404285430908203,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "timezone_abbreviation": "GMT",
+  "elevation": 201.0,
+  "hourly_units": {
+   "time": "unixtime",
+   "wind_speed_10m": "mp/h",
+   "wind_gusts_10m": "mp/h",
+   "rain": "inch",
+   "showers": "inch",
+   "snowfall": "inch",
+   "temperature_2m": "\u00b0F",
+   "weather_code": "wmo code"
+  },
+  "hourly": {
+   "time": [
+    1796846400,
+    1796850000,
+    1796853600,
+    1796857200
+   ],
+   "wind_speed_10m": [
+    10.5,
+    8.9,
+    8.3,
+    9.5
+   ],
+   "wind_gusts_10m": [
+    15.9,
+    16.3,
+    17.7,
+    19.7
+   ],
+   "rain": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "showers": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "snowfall": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "temperature_2m": [
+    45.8,
+    44.4,
+    41.4,
+    39.3
+   ],
+   "weather_code": [
+    0,
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ {
+  "latitude": 43.060394,
+  "longitude": -89.39947,
+  "generationtime_ms": 0.12552738189697266,
+  "utc_offset_seconds": 0,
+  "timezone": "GMT",
+  "timezone_abbreviation": "GMT",
+  "elevation": 256.0,
+  "location_id": 1,
+  "hourly_units": {
+   "time": "unixtime",
+   "wind_speed_10m": "mp/h",
+   "wind_gusts_10m": "mp/h",
+   "rain": "inch",
+   "showers": "inch",
+   "snowfall": "inch",
+   "temperature_2m": "\u00b0F",
+   "weather_code": "wmo code"
+  },
+  "hourly": {
+   "time": [
+    1796846400,
+    1796850000,
+    1796853600,
+    1796857200
+   ],
+   "wind_speed_10m": [
+    9.5,
+    8.9,
+    5.9,
+    5.2
+   ],
+   "wind_gusts_10m": [
+    17.2,
+    18.3,
+    17.2,
+    11.9
+   ],
+   "rain": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "showers": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "snowfall": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "temperature_2m": [
+    44.8,
+    43.5,
+    40.1,
+    36.8
+   ],
+   "weather_code": [
+    0,
+    0,
+    0,
+    0
+   ]
+  }
+ }
+]
