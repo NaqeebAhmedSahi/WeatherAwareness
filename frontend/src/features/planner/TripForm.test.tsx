@@ -41,7 +41,9 @@ describe('TripForm', () => {
     expect(load).toHaveValue('42,000');
     fireEvent.click(screen.getByRole('radio', { name: 'Every 50 miles' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Apply HOS rest breaks' }));
-    fireEvent.click(screen.getByRole('switch', { name: 'Simulate storm (demo)' }));
+    const storm = screen.getByRole('switch', { name: 'Simulate storm (demo)' });
+    expect(storm).toBeChecked(); // on by default
+    fireEvent.click(storm);
     fireEvent.click(submitButton());
     vi.useRealTimers();
 
@@ -53,7 +55,7 @@ describe('TripForm', () => {
       load_lb: 42000,
       sample_interval_mi: 50,
       apply_hos: false,
-      scenario: 'storm_demo',
+      scenario: 'live',
     });
     // The local wall time, sent as the UTC instant it names.
     expect(req.departure_time).toBe(new Date('2026-12-10T08:15').toISOString());
@@ -68,7 +70,7 @@ describe('TripForm', () => {
     expect(load).toHaveValue('38,000');
     fireEvent.click(submitButton());
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ load_lb: 38000 });
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ load_lb: 38000, scenario: 'storm_demo' });
 
     // A weight the driver typed is never overwritten.
     fireEvent.change(load, { target: { value: '45000' } });

@@ -39,7 +39,7 @@ export function defaultFormValues(now = new Date()): TripFormValues {
     load: '',
     interval: 25,
     applyHos: true,
-    stormDemo: false,
+    stormDemo: true,
   };
 }
 
