@@ -1,0 +1,151 @@
+@import 'tailwindcss';
+
+/* `light:` utilities for the few spots where the day theme needs a different shade. */
+@custom-variant light (&:where([data-theme='light'], [data-theme='light'] *));
+
+/*
+ * Design tokens — "night cab console": deep slate surfaces, amber caution accent,
+ * a strict 5-step risk palette. Use the Tailwind utilities these generate
+ * (bg-surface-900, text-ink-muted, border-line, bg-risk-severe, text-accent-400, font-mono …)
+ * instead of raw hex values in components.
+ *
+ * Day mode ("day cab"): `<html data-theme="light">` overrides the same variables below, so
+ * components stay theme-agnostic.
+ */
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --color-surface-950: #070a0e;
+  --color-surface-900: #0c1117;
+  --color-surface-850: #10161e;
+  --color-surface-800: #151c26;
+  --color-surface-700: #1c2531;
+  --color-surface-600: #26313f;
+
+  --color-line: #222c39;
+  --color-line-strong: #33414f;
+
+  --color-ink: #e8eef5;
+  --color-ink-muted: #94a3b6;
+  --color-ink-faint: #627387;
+
+  --color-accent-300: #ffd27a;
+  --color-accent-400: #f8b64c;
+  --color-accent-500: #f5a524;
+  --color-accent-600: #d4870b;
+  /* Amber fill on hover, and text/icons on an amber fill (both themes). */
+  --color-accent-hover: #f8b64c;
+  --color-on-accent: #120d04;
+
+  --color-risk-low: #22c55e;
+  --color-risk-moderate: #facc15;
+  --color-risk-high: #fb923c;
+  --color-risk-severe: #ef4444;
+  --color-risk-no_travel: #d946ef;
+
+  --radius-panel: 14px;
+  --shadow-panel: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -12px rgb(0 0 0 / 0.6);
+
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+/* Theme-dependent values that aren't Tailwind colours (used by riskText, map chrome, shadows). */
+:root {
+  --risk-text-base: #ffffff; /* risk text is lifted towards white on dark surfaces … */
+  --risk-text-mix: 72%;
+  --wx-glass: rgb(12 17 23 / 0.9); /* map controls, popups, attribution */
+  --wx-glass-strong: rgb(12 17 23 / 0.97);
+  --wx-hover: rgb(255 255 255 / 0.06);
+  --wx-shadow: rgb(0 0 0 / 0.7);
+  --wx-ctrl-icon-filter: invert(0.9) brightness(1.05);
+}
+
+:root[data-theme='light'] {
+  --color-surface-950: #e7ebf0;
+  --color-surface-900: #ffffff;
+  --color-surface-850: #f7f9fb;
+  --color-surface-800: #f1f4f7;
+  --color-surface-700: #e6ebf0;
+  --color-surface-600: #d5dce4;
+
+  --color-line: #e0e5eb;
+  --color-line-strong: #c6cfd9;
+
+  --color-ink: #0e1621;
+  --color-ink-muted: #475569;
+  --color-ink-faint: #64748b;
+
+  /* Amber text needs to be darker on white; fills stay bright. */
+  --color-accent-300: #92400e;
+  --color-accent-400: #b45309;
+  --color-accent-500: #f5a524;
+  --color-accent-600: #d97706;
+  --color-accent-hover: #f7b443;
+
+  /* Only used for text, borders and tints via utilities; map swatches use lib/risk.ts. */
+  --color-risk-high: #c2410c;
+  --color-risk-severe: #dc2626;
+
+  --shadow-panel: 0 1px 2px rgb(15 23 42 / 0.06), 0 12px 32px -12px rgb(15 23 42 / 0.22);
+
+  --risk-text-base: #000000; /* … and pulled towards black on light ones */
+  --risk-text-mix: 58%;
+  --wx-glass: rgb(255 255 255 / 0.92);
+  --wx-glass-strong: rgb(255 255 255 / 0.98);
+  --wx-hover: rgb(15 23 42 / 0.06);
+  --wx-shadow: rgb(15 23 42 / 0.22);
+  --wx-ctrl-icon-filter: none;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-surface-950 text-ink font-sans antialiased;
+    font-feature-settings: 'ss01', 'cv11';
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-accent-500) 35%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent-400);
+    outline-offset: 2px;
+  }
+
+  /* Tabular numerals everywhere numbers line up (ETAs, miles, mph). */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-surface-600) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Side panel: indeterminate progress sweep while a trip is being planned (used via animate-[panel-sweep_…]). */
+@keyframes panel-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
