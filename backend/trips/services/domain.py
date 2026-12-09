@@ -238,8 +238,9 @@ class StormScenario:
     bearing_deg: float = 70.0
     time_sigma_h: float = 5.0
     description: str = (
-        "Simulated blizzard placed on the fastest route's midpoint at the time the "
-        "truck would reach it."
+        "Simulated blizzard centred on the fastest route's midpoint, peaking when a truck "
+        "leaving now would reach it. It drifts and fades over a few hours, so a later "
+        "departure meets less of it."
     )
     type: Literal["storm_demo"] = "storm_demo"
 

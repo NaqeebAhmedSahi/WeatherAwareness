@@ -2,6 +2,7 @@ import { CloudSnow, OctagonAlert, TriangleAlert } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Notice } from '../../components/ui/Notice';
 import type { AnalyzeResponse } from '../../types/api';
+import { stormTiming } from './stormTiming';
 
 /** Urgent → informational: all-routes-No-Travel, provider warnings, storm-demo disclosure. */
 export function ResultBanners({ result }: { result: AnalyzeResponse }) {
@@ -30,6 +31,7 @@ export function ResultBanners({ result }: { result: AnalyzeResponse }) {
         >
           <p>Live {result.sources.weather} forecast plus a synthetic blizzard for demonstration.</p>
           <p className="mt-0.5 text-ink-faint">{result.scenario.description}</p>
+          <p className="mt-0.5 text-ink-muted">{stormTiming(result.scenario, result.routes)}</p>
         </Notice>
       )}
     </>

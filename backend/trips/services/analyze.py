@@ -9,6 +9,7 @@ around the pure modules (``checkpoints``, ``hos``, ``risk``, ``scoring``, ``reco
 from __future__ import annotations
 
 import logging
+import math
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -39,6 +40,8 @@ DISPLAY_MAX_POINTS = 800
 SAME_LOCATION_MI = 1.0
 WEATHER_MARGIN = timedelta(hours=1)
 RELIABLE_FORECAST = timedelta(hours=48)
+# The simulated storm is timed for a truck leaving now, rounded up like the form's default.
+STORM_CLOCK_STEP = timedelta(minutes=15)
 
 
 @dataclass
@@ -58,8 +61,11 @@ class _RoutePlan:
         return self.timeline[-1].mile
 
 
-def analyze_trip(req: TripRequest) -> AnalyzeResult:
+def analyze_trip(req: TripRequest, now: datetime | None = None) -> AnalyzeResult:
+    """``now`` (timezone-aware, defaults to the current time) is the request's clock: it times
+    the simulated storm and the far-departure warning."""
     timer = _StageTimer()
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     departure = req.departure_time.astimezone(timezone.utc)
 
     origin, destination = _resolve_places(req)
@@ -88,7 +94,7 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
     )
     timer.mark("weather")
 
-    storm = _storm_scenario(plans, departure) if req.scenario == "storm_demo" else None
+    storm = _storm_scenario(plans, storm_clock(now)) if req.scenario == "storm_demo" else None
     routes = [
         _analyze_route(ROUTE_IDS[i], plan, series, req.load_lb, departure, storm)
         for i, plan in enumerate(plans)
@@ -97,7 +103,7 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
     timer.mark("risk")
 
     warnings = list(warnings)
-    if departure - datetime.now(timezone.utc) > RELIABLE_FORECAST:
+    if departure - now > RELIABLE_FORECAST:
         warnings.append(
             "Departure is more than 48 h away. Forecasts beyond 48 h are less reliable."
         )
@@ -157,9 +163,20 @@ def _plan_route(geometry: RouteGeometry, req: TripRequest, departure: datetime) 
     )
 
 
-def _storm_scenario(plans: list[_RoutePlan], departure: datetime) -> StormScenario:
-    """Simulated storm centred on the fastest route's halfway point, peaking when the truck
-    would get there."""
+def storm_clock(now: datetime) -> datetime:
+    """The departure the simulated storm is timed for: ``now`` rounded up to the quarter hour.
+
+    The storm is fixed in real time, not moved with the chosen departure, so leaving later or
+    earlier changes what the truck meets. Re-running within the same quarter hour gives the
+    same storm (and reuses the cached heatmap).
+    """
+    step = STORM_CLOCK_STEP.total_seconds()
+    return datetime.fromtimestamp(math.ceil(now.timestamp() / step) * step, tz=timezone.utc)
+
+
+def _storm_scenario(plans: list[_RoutePlan], timed_for: datetime) -> StormScenario:
+    """Simulated storm centred on the fastest route's halfway point, peaking when a truck
+    leaving at ``timed_for`` would get there."""
     fastest = min(plans, key=lambda p: p.total_s)
     miles = [p.mile for p in fastest.timeline]
     halfway = fastest.distance_mi / 2
@@ -168,7 +185,7 @@ def _storm_scenario(plans: list[_RoutePlan], departure: datetime) -> StormScenar
     seconds = fastest.timeline[j].drive_seconds
     if t:
         seconds += t * (fastest.timeline[j + 1].drive_seconds - seconds)
-    peak = departure + timedelta(seconds=hos.wall_clock_offset(seconds, fastest.rests))
+    peak = timed_for + timedelta(seconds=hos.wall_clock_offset(seconds, fastest.rests))
     return build_storm_scenario(center, peak, fastest.distance_mi)
 
 

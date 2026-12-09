@@ -212,7 +212,7 @@ export function TripForm({
             <SwitchRow
               icon={<CloudSnow className="size-4" />}
               label="Simulate storm (demo)"
-              description="Adds a clearly labelled synthetic blizzard to the live forecast, to show how the risk rules react on a calm day."
+              description="Adds a clearly labelled synthetic blizzard to the live forecast, to show how the risk rules react on a calm day. It peaks for a truck leaving now, so a later departure meets less of it."
               checked={values.stormDemo}
               onChange={(v) => update('stormDemo', v)}
             />

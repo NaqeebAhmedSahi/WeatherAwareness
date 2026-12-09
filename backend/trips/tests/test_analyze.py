@@ -8,7 +8,7 @@ import pytest
 from django.conf import settings
 
 from trips.services import geo
-from trips.services.analyze import analyze_trip
+from trips.services.analyze import analyze_trip, storm_clock
 from trips.services.domain import ALL_LEVELS, PlaceQuery, RiskLevel, TripRequest
 from trips.services.errors import GeocodeNotFound, SameLocation, WeatherUnavailable
 from trips.services.recommend import ranking_key
@@ -110,13 +110,42 @@ def test_truck_speed_cap_slows_drive_time(providers):
 
 
 def test_storm_demo_targets_the_fastest_route(providers):
-    result = analyze_trip(trip(scenario="storm_demo", load_lb=42_000))
+    # Leaving now (the form's default departure) drives into the storm at its peak.
+    result = analyze_trip(
+        trip(scenario="storm_demo", load_lb=42_000, departure_time=storm_clock(NOW)), now=NOW
+    )
     storm = result.scenario
     assert storm is not None and storm.type == "storm_demo"
     fastest = min(result.routes, key=lambda r: r.total_duration_min)
     assert geo.distance_to_polyline_mi(storm.center, fastest.display_coordinates) < 1.0
     assert fastest.departure_time < storm.peak_time < fastest.arrival_time
     assert fastest.risk_summary.max_level >= RiskLevel.SEVERE
+
+
+def test_storm_clock_rounds_now_up_to_the_quarter_hour():
+    at = datetime(2026, 12, 9, 10, 7, 30, tzinfo=timezone.utc)
+    assert storm_clock(at) == datetime(2026, 12, 9, 10, 15, tzinfo=timezone.utc)
+    assert storm_clock(at.replace(minute=15, second=0)) == at.replace(minute=15, second=0)
+
+
+def test_storm_demo_stays_put_when_the_departure_changes(providers):
+    def run(hours_later: float):
+        departure = storm_clock(NOW) + timedelta(hours=hours_later)
+        return analyze_trip(
+            trip(scenario="storm_demo", load_lb=42_000, departure_time=departure), now=NOW
+        )
+
+    now, later, tomorrow = run(0), run(3), run(14)
+    # Fixed in real time: the same storm whatever the departure.
+    assert now.scenario == later.scenario == tomorrow.scenario
+
+    def worst(result):  # the heaviest snow the truck meets on the fastest route
+        fastest = min(result.routes, key=lambda r: r.total_duration_min)
+        return max(c.weather.snow_in_hr for c in fastest.checkpoints)
+
+    # Leaving later meets less of it, and by the next day it has passed.
+    assert worst(now) > worst(later) > worst(tomorrow)
+    assert max(r.risk_summary.max_level for r in tomorrow.routes) < RiskLevel.SEVERE
 
 
 def test_departure_beyond_48h_warns(providers):
