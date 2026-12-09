@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+backend/db.sqlite3
+backend/staticfiles/
+backend/frontend_dist/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# Tooling / OS
+.DS_Store
+.idea/
+.vscode/
+coverage/
+playwright-report/
+test-results/
+qa-screenshots/
+
+# Local planning, notes and test write-ups (kept out of the repo)
+assessment/
+docs/
+*.plan.md

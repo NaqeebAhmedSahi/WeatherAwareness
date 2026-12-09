@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#070a0e" />
+    <meta name="description" content="Plan the safest truck route: compare 3 routes by weather risk at each checkpoint's ETA, load-aware wind rules and travel time." />
+    <title>Weather-Aware Truck Routing</title>
+    <script>
+      // Apply the saved theme before first paint (the app keeps it in sync afterwards).
+      try {
+        var saved = JSON.parse(localStorage.getItem('wx-prefs') || '{}');
+        if (saved.state && saved.state.theme === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.documentElement.style.colorScheme = 'light';
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
