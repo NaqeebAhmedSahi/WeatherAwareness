@@ -146,6 +146,32 @@ OPEN_METEO_BASE_URL = os.environ.get("OPEN_METEO_BASE_URL", "https://api.open-me
 PHOTON_BASE_URL = os.environ.get("PHOTON_BASE_URL", "https://photon.komoot.io")
 NOMINATIM_BASE_URL = os.environ.get("NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org")
 
+# --- Weather provider failover ---------------------------------------------
+# Tried in this order. Each provider only gets the locations the previous ones couldn't serve,
+# and one that hits a quota is skipped until it resets. Providers that need a key are skipped
+# while their key is empty, so out of the box it is Open-Meteo, then keyless MET Norway.
+WEATHER_PROVIDERS = env_list(
+    "WEATHER_PROVIDERS",
+    "open-meteo,weatherapi,pirate-weather,visual-crossing,openweathermap,met-norway",
+)
+OPEN_METEO_API_KEY = os.environ.get("OPEN_METEO_API_KEY", "")  # paid plan, optional
+OPEN_METEO_CUSTOMER_URL = os.environ.get(
+    "OPEN_METEO_CUSTOMER_URL", "https://customer-api.open-meteo.com"
+)
+WEATHERAPI_KEY = os.environ.get("WEATHERAPI_KEY", "")
+PIRATE_WEATHER_API_KEY = os.environ.get("PIRATE_WEATHER_API_KEY", "")
+VISUAL_CROSSING_API_KEY = os.environ.get("VISUAL_CROSSING_API_KEY", "")
+OPENWEATHERMAP_API_KEY = os.environ.get("OPENWEATHERMAP_API_KEY", "")
+MET_NORWAY_BASE_URL = os.environ.get("MET_NORWAY_BASE_URL", "https://api.met.no")
+WEATHERAPI_BASE_URL = os.environ.get("WEATHERAPI_BASE_URL", "https://api.weatherapi.com")
+PIRATE_WEATHER_BASE_URL = os.environ.get("PIRATE_WEATHER_BASE_URL", "https://api.pirateweather.net")
+VISUAL_CROSSING_BASE_URL = os.environ.get(
+    "VISUAL_CROSSING_BASE_URL", "https://weather.visualcrossing.com"
+)
+OPENWEATHERMAP_BASE_URL = os.environ.get(
+    "OPENWEATHERMAP_BASE_URL", "https://api.openweathermap.org"
+)
+
 # --- Trip modelling assumptions (documented in README) -------------------
 TRUCK_MAX_SPEED_MPH = float(os.environ.get("TRUCK_MAX_SPEED_MPH", "65"))
 

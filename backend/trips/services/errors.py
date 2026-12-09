@@ -9,8 +9,11 @@ class ServiceError(Exception):
     http_status = 500
     default_message = "Something went wrong while planning the trip."
 
-    def __init__(self, message: str | None = None):
+    def __init__(self, message: str | None = None, *, cooldown_s: float | None = None):
         self.message = message or self.default_message
+        # Set for provider-wide failures (rate limit, outage): how long to stop asking that
+        # provider. ``None`` means the failure was specific to this request.
+        self.cooldown_s = cooldown_s
         super().__init__(self.message)
 
 

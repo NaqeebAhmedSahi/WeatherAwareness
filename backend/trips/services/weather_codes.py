@@ -21,6 +21,7 @@ WMO_SUMMARIES: dict[int, str] = {
     65: "Heavy rain",
     66: "Light freezing rain",
     67: "Heavy freezing rain",
+    68: "Rain and snow",  # not sent by Open-Meteo; backup providers' "sleet"
     71: "Slight snow",
     73: "Moderate snow",
     75: "Heavy snow",

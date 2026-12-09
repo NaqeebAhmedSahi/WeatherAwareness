@@ -276,6 +276,7 @@ class AnalyzeResult:
     warnings: list[str] = field(default_factory=list)
     scenario: StormScenario | None = None
     generated_at: datetime | None = None
+    weather_sources: list[str] = field(default_factory=list)  # provider labels, primary first
 
 
 @dataclass(frozen=True)

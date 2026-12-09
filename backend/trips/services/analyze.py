@@ -100,6 +100,12 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
         )
     if recommendation.all_routes_no_travel:
         warnings.append("Every route crosses No Travel conditions. Consider delaying departure.")
+    weather_sources = weather.sources_of(series)
+    backups = [label for label in weather_sources if label != weather.OPEN_METEO.label]
+    if backups:
+        warnings.append(
+            f"Open-Meteo is busy right now, so forecasts came from {' and '.join(backups)}."
+        )
 
     logger.info(
         "analyze %s → %s (%d route(s), %d checkpoints, every %d mi): %s",
@@ -120,6 +126,7 @@ def analyze_trip(req: TripRequest) -> AnalyzeResult:
         warnings=warnings,
         scenario=storm,
         generated_at=datetime.now(timezone.utc),
+        weather_sources=weather_sources,
     )
 
 

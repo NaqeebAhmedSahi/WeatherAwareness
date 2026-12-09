@@ -13,7 +13,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 RETRY_STATUSES = (429, 502, 503, 504)
 MAX_RETRY_AFTER_S = 5.0
+# How long to stop calling a provider after it timed out, refused the connection or failed.
+OUTAGE_COOLDOWN_S = 60.0
+MINUTE_LIMIT_COOLDOWN_S = 60.0
 
 
 class _CappedRetry(Retry):
@@ -89,6 +93,7 @@ def get_json(
     service: str,
     passthrough_statuses: Collection[int] = (),
     timeout: float | None = None,
+    secrets: Sequence[str] = (),
 ) -> Any:
     """GET ``url`` and return the decoded JSON body.
 
@@ -96,33 +101,55 @@ def get_json(
     instead of raising (e.g. OSRM's 400 ``{"code": "NoRoute"}`` or Open-Meteo's 400
     ``{"error": true, "reason": ...}``) so provider-specific errors can be mapped precisely.
 
+    ``secrets``: API keys that appear in the URL. They are replaced by ``***`` in every log line.
+
     Raises ``error_cls`` (a ``ServiceError``) with a user-facing message on timeouts,
-    connection errors, other non-2xx responses and undecodable bodies.
+    connection errors, other non-2xx responses and undecodable bodies. Its ``cooldown_s`` says
+    how long the provider should be left alone (rate limits and outages), else ``None``.
     """
+
+    def safe(text: object) -> str:
+        out = str(text)
+        for secret in secrets:
+            if secret:
+                out = out.replace(secret, "***")
+        return out
+
     timeout = settings.HTTP_TIMEOUT_SECONDS if timeout is None else timeout
     started = time.perf_counter()
     try:
         response = get_session().get(url, params=params, timeout=timeout)
     except requests.Timeout as exc:
-        logger.warning("%s timeout after %.1fs: %s (%s)", service, timeout, url, exc)
-        raise error_cls(f"{service} did not respond in time. Please retry in a moment.") from exc
+        logger.warning("%s timeout after %.1fs: %s (%s)", service, timeout, safe(url), safe(exc))
+        raise error_cls(
+            f"{service} did not respond in time. Please retry in a moment.",
+            cooldown_s=OUTAGE_COOLDOWN_S,
+        ) from exc
     except requests.RequestException as exc:  # connection refused, DNS, too many retries, ...
-        logger.warning("%s request failed: %s (%s)", service, url, exc)
-        raise error_cls() from exc
+        logger.warning("%s request failed: %s (%s)", service, safe(url), safe(exc))
+        raise error_cls(cooldown_s=OUTAGE_COOLDOWN_S) from exc
 
     elapsed_ms = (time.perf_counter() - started) * 1000
     status = response.status_code
-    logger.debug("%s %s -> %s in %.0f ms", service, response.url, status, elapsed_ms)
+    logger.debug("%s %s -> %s in %.0f ms", service, safe(response.url), status, elapsed_ms)
 
     if status == 429:
         reason = _rate_limit_reason(response)
-        logger.warning("%s rate-limited the request (%s): %s", service, reason, response.url)
-        raise error_cls(_rate_limit_message(service, reason))
+        logger.warning("%s rate-limited the request (%s): %s", service, reason, safe(response.url))
+        raise error_cls(
+            _rate_limit_message(service, reason), cooldown_s=_rate_limit_cooldown_s(reason)
+        )
     if not (200 <= status < 300) and status not in passthrough_statuses:
         logger.warning(
-            "%s returned HTTP %s for %s: %s", service, status, response.url, response.text[:300]
+            "%s returned HTTP %s for %s: %s",
+            service,
+            status,
+            safe(response.url),
+            safe(response.text[:300]),
         )
-        raise error_cls()
+        # 401/403 (bad or expired key) and 5xx are provider-wide, other 4xx are about this call.
+        provider_wide = status >= 500 or status in (401, 402, 403)
+        raise error_cls(cooldown_s=OUTAGE_COOLDOWN_S if provider_wide else None)
 
     try:
         return response.json()
@@ -131,10 +158,10 @@ def get_json(
             "%s returned a non-JSON body (HTTP %s) for %s: %r",
             service,
             status,
-            response.url,
-            response.text[:200],
+            safe(response.url),
+            safe(response.text[:200]),
         )
-        raise error_cls() from exc
+        raise error_cls(cooldown_s=OUTAGE_COOLDOWN_S) from exc
 
 
 def _rate_limit_reason(response: requests.Response) -> str:
@@ -162,3 +189,17 @@ def _rate_limit_message(service: str, reason: str) -> str:
             "Please retry later this hour."
         )
     return f"{service} is rate-limiting requests right now. Please wait a minute and retry."
+
+
+def _rate_limit_cooldown_s(reason: str, now: datetime | None = None) -> float:
+    """Seconds until the exhausted quota resets: midnight UTC for a daily limit, the next hour
+    for an hourly one, a minute otherwise."""
+    now = now or datetime.now(timezone.utc)
+    lowered = reason.lower()
+    if "daily" in lowered:
+        reset = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif "hourly" in lowered:
+        reset = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    else:
+        return MINUTE_LIMIT_COOLDOWN_S
+    return max((reset - now).total_seconds(), MINUTE_LIMIT_COOLDOWN_S)

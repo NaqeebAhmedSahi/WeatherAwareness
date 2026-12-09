@@ -28,7 +28,7 @@ export function ResultBanners({ result }: { result: AnalyzeResponse }) {
             </span>
           }
         >
-          <p>Live Open-Meteo forecast plus a synthetic blizzard for demonstration.</p>
+          <p>Live {result.sources.weather} forecast plus a synthetic blizzard for demonstration.</p>
           <p className="mt-0.5 text-ink-faint">{result.scenario.description}</p>
         </Notice>
       )}

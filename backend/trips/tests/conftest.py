@@ -41,6 +41,12 @@ def _empty_cache():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _open_meteo_only(settings):
+    """Tests talk to mocked Open-Meteo only. The failover tests set their own provider list."""
+    settings.WEATHER_PROVIDERS = ["open-meteo"]
+
+
 @pytest.fixture
 def mocked():
     """A bare ``responses`` mock (unmatched requests raise ConnectionError)."""

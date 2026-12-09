@@ -1,4 +1,9 @@
-"""Hourly forecasts from Open-Meteo for many points at once, matched to arrival times.
+"""Hourly forecasts for many points at once, matched to arrival times.
+
+Open-Meteo is the primary provider (keyless, or the paid API when ``OPEN_METEO_API_KEY`` is
+set). When it is rate-limited or down, the locations it couldn't serve go to the next
+provider in ``settings.WEATHER_PROVIDERS`` (see ``weather_fallbacks``), and a provider that
+hit a quota is skipped until that quota resets.
 
 Units are requested from the provider so nothing is converted downstream:
 
@@ -11,18 +16,16 @@ Units are requested from the provider so nothing is converted downstream:
 
 Points are snapped to a 0.05° grid (≈ 3.5 mi) and de-duplicated, fetched in batches of up to
 100 locations (≤ 4 batches in flight) restricted to the needed hour window, and each
-location's series is cached for 30 min.
+location's series is cached for 30 min, whichever provider it came from.
 """
 
 from __future__ import annotations
 
-import bisect
 import logging
 import math
 import time
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -32,10 +35,13 @@ from django.core.cache import cache
 from .domain import LngLat, WeatherSample
 from .errors import WeatherUnavailable
 from .http import get_json
+from .weather_fallbacks import FALLBACK_PROVIDERS
+from .weather_series import GRID_DEG, GridKey, HourlySeries
+
+__all__ = ["GRID_DEG", "GridKey", "HourlySeries", "fetch_hourly", "grid_key", "series_for"]
 
 logger = logging.getLogger(__name__)
 
-GRID_DEG = 0.05
 BATCH_SIZE = 100
 MAX_PARALLEL_BATCHES = 4
 CACHE_TTL_S = 30 * 60
@@ -53,53 +59,7 @@ HOURLY_VARIABLES = (
     "weather_code",
 )
 SERVICE = "The weather service (Open-Meteo)"
-
-GridKey = tuple[int, int]  # (round(lat / GRID_DEG), round(lng / GRID_DEG))
-
-
-@dataclass(frozen=True)
-class HourlySeries:
-    """One location's hourly forecast; every tuple has one entry per element of ``times``."""
-
-    times: tuple[int, ...]  # unix seconds (UTC), ascending, hourly
-    wind_mph: tuple[float, ...]
-    gust_mph: tuple[float | None, ...]
-    rain_in_hr: tuple[float, ...]
-    snow_in_hr: tuple[float, ...]
-    temperature_f: tuple[float | None, ...]
-    weather_code: tuple[int | None, ...]
-
-    def index_at(self, when: datetime) -> int:
-        """Index of the forecast hour nearest to ``when`` (exactly half past rounds up);
-        clamped to the first/last available hour when ``when`` is outside the series."""
-        ts = when.timestamp()
-        target = math.floor((ts + 1800) / 3600) * 3600
-        i = bisect.bisect_left(self.times, target)
-        if i >= len(self.times):
-            return len(self.times) - 1
-        if i == 0 or self.times[i] == target:
-            return i
-        return i if self.times[i] - ts <= ts - self.times[i - 1] else i - 1  # gap in series
-
-    def accumulation_index_at(self, when: datetime) -> int:
-        """Index of the hour whose *preceding-hour* sums (rain, showers, snowfall) cover
-        ``when``: the first forecast hour at or after it (14:10 → the 15:00 value, which is the
-        14:00–15:00 total). Clamped to the series like ``index_at``."""
-        i = bisect.bisect_left(self.times, when.timestamp())
-        return min(i, len(self.times) - 1)
-
-    def time_at(self, index: int) -> datetime:
-        return datetime.fromtimestamp(self.times[index], tz=timezone.utc)
-
-    def sample(self, index: int) -> WeatherSample:
-        return WeatherSample(
-            wind_mph=self.wind_mph[index],
-            rain_in_hr=self.rain_in_hr[index],
-            snow_in_hr=self.snow_in_hr[index],
-            gust_mph=self.gust_mph[index],
-            temperature_f=self.temperature_f[index],
-            weather_code=self.weather_code[index],
-        )
+COOLDOWN_KEY = "wx:cooldown:{provider}"
 
 
 def grid_key(point: LngLat) -> GridKey:
@@ -166,37 +126,128 @@ def fetch_hourly(
     points = list(points)
     keys = list(dict.fromkeys(grid_key(p) for p in points))
     cache_keys = {
-        k: f"wx:v1:{k[0]}:{k[1]}:{int(start_h.timestamp())}:{int(end_h.timestamp())}" for k in keys
+        k: f"wx:v2:{k[0]}:{k[1]}:{int(start_h.timestamp())}:{int(end_h.timestamp())}" for k in keys
     }
 
     found = cache.get_many(list(cache_keys.values()))
     result = {k: found[ck] for k, ck in cache_keys.items() if ck in found}
     missing = [k for k in keys if k not in result]
 
+    sources: list[str] = []
     if missing:
-        batches = [missing[i : i + BATCH_SIZE] for i in range(0, len(missing), BATCH_SIZE)]
-        if len(batches) == 1:
-            fetched = [_fetch_batch(batches[0], start_h, end_h)]
-        else:
-            with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_BATCHES, len(batches))) as pool:
-                fetched = list(pool.map(lambda b: _fetch_batch(b, start_h, end_h), batches))
-        fresh = {k: s for batch, series in zip(batches, fetched) for k, s in zip(batch, series)}
+        fresh, sources = _fetch_with_failover(missing, start_h, end_h)
         cache.set_many({cache_keys[k]: s for k, s in fresh.items()}, CACHE_TTL_S)
         result.update(fresh)
 
     logger.info(
-        "weather: %d point(s) → %d location(s), %d cached, %d fetched in %d request(s), "
-        "%s → %s, %.0f ms",
+        "weather: %d point(s) → %d location(s), %d cached, %d fetched from %s, %s → %s, %.0f ms",
         len(points),
         len(keys),
         len(keys) - len(missing),
         len(missing),
-        math.ceil(len(missing) / BATCH_SIZE),
+        " + ".join(sources) or "-",
         start_h.strftime("%Y-%m-%dT%H:%MZ"),
         end_h.strftime("%Y-%m-%dT%H:%MZ"),
         (time.perf_counter() - started) * 1000,
     )
     return result
+
+
+def sources_of(series_by_key: dict[GridKey, HourlySeries]) -> list[str]:
+    """Provider labels behind ``series_by_key``, Open-Meteo first."""
+    labels = {s.source for s in series_by_key.values()}
+    return sorted(labels, key=lambda label: (label != OPEN_METEO.label, label))
+
+
+class OpenMeteo:
+    """The primary provider: up to 100 locations per request, 4 requests in flight."""
+
+    id = "open-meteo"
+    label = "Open-Meteo"
+
+    def available(self) -> bool:
+        return True
+
+    def fetch(
+        self, keys: Sequence[GridKey], start_h: datetime, end_h: datetime
+    ) -> tuple[dict[GridKey, HourlySeries], WeatherUnavailable | None]:
+        batches = [keys[i : i + BATCH_SIZE] for i in range(0, len(keys), BATCH_SIZE)]
+
+        def run(batch: Sequence[GridKey]):
+            try:
+                return batch, _fetch_batch(batch, start_h, end_h), None
+            except WeatherUnavailable as exc:
+                return batch, [], exc
+
+        if len(batches) == 1:
+            outcomes = [run(batches[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_BATCHES, len(batches))) as pool:
+                outcomes = list(pool.map(run, batches))
+        found = {k: s for batch, series, _ in outcomes for k, s in zip(batch, series)}
+        error = next((exc for _, _, exc in outcomes if exc is not None), None)
+        return found, error
+
+
+OPEN_METEO = OpenMeteo()
+PROVIDERS = {OPEN_METEO.id: OPEN_METEO, **FALLBACK_PROVIDERS}
+
+
+def configured_providers() -> list:
+    """Providers to try, in ``settings.WEATHER_PROVIDERS`` order, skipping unknown ids and
+    providers whose key isn't set."""
+    chosen = []
+    for pid in settings.WEATHER_PROVIDERS:
+        provider = PROVIDERS.get(pid.strip().lower())
+        if provider is None:
+            logger.warning("Unknown weather provider %r in WEATHER_PROVIDERS", pid)
+        elif provider.available() and provider not in chosen:
+            chosen.append(provider)
+    return chosen or [OPEN_METEO]
+
+
+def _fetch_with_failover(
+    keys: Sequence[GridKey], start_h: datetime, end_h: datetime
+) -> tuple[dict[GridKey, HourlySeries], list[str]]:
+    """Fetch ``keys`` from the first provider that can serve them; locations a provider
+    misses go to the next one. Raises the first provider's error if any are left over."""
+    remaining = list(keys)
+    found: dict[GridKey, HourlySeries] = {}
+    used: list[str] = []
+    first_error: WeatherUnavailable | None = None
+    tried = 0
+    for provider in configured_providers():
+        if not remaining:
+            break
+        if cache.get(COOLDOWN_KEY.format(provider=provider.id)):
+            logger.info("weather: skipping %s (cooling down after a failure)", provider.label)
+            continue
+        tried += 1
+        got, error = provider.fetch(remaining, start_h, end_h)
+        if got:
+            found.update(got)
+            used.append(provider.label)
+            remaining = [k for k in remaining if k not in got]
+        if error is not None:
+            first_error = first_error or error
+            if error.cooldown_s:
+                cache.set(COOLDOWN_KEY.format(provider=provider.id), True, error.cooldown_s)
+            logger.warning(
+                "weather: %s served %d of %d location(s): %s",
+                provider.label,
+                len(got),
+                len(got) + len(remaining),
+                error.message,
+            )
+    if remaining:
+        if first_error is None:
+            raise WeatherUnavailable(cooldown_s=None)
+        if tried > 1:
+            raise WeatherUnavailable(
+                f"{first_error.message} The backup weather services couldn't help either."
+            )
+        raise first_error
+    return found, used
 
 
 # --------------------------------------------------------------------------- internals
@@ -219,9 +270,12 @@ def _window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
 
 
 def _fetch_batch(keys: Sequence[GridKey], start_h: datetime, end_h: datetime) -> list[HourlySeries]:
+    api_key = settings.OPEN_METEO_API_KEY
+    base = settings.OPEN_METEO_CUSTOMER_URL if api_key else settings.OPEN_METEO_BASE_URL
     data = get_json(
-        f"{settings.OPEN_METEO_BASE_URL.rstrip('/')}/v1/forecast",
+        f"{base.rstrip('/')}/v1/forecast",
         {
+            **({"apikey": api_key} if api_key else {}),
             "latitude": ",".join(f"{k[0] * GRID_DEG:.2f}" for k in keys),
             "longitude": ",".join(f"{k[1] * GRID_DEG:.2f}" for k in keys),
             "hourly": ",".join(HOURLY_VARIABLES),
@@ -236,6 +290,7 @@ def _fetch_batch(keys: Sequence[GridKey], start_h: datetime, end_h: datetime) ->
         error_cls=WeatherUnavailable,
         service=SERVICE,
         passthrough_statuses=(400,),
+        secrets=(api_key,),
     )
     if isinstance(data, dict) and data.get("error"):
         logger.warning("Open-Meteo rejected the request: %s", data.get("reason"))

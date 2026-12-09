@@ -426,7 +426,10 @@ def analyze_json(result: AnalyzeResult) -> dict:
         "warnings": list(result.warnings),
         "bounds": [_r(v, 5) for v in bounds],
         "scenario": scenario_json(result.scenario),
-        "sources": dict(SOURCES),
+        "sources": {
+            **SOURCES,
+            "weather": " + ".join(result.weather_sources) or SOURCES["weather"],
+        },
         "generated_at": iso_utc(result.generated_at or dj_timezone.now()),
     }
 
