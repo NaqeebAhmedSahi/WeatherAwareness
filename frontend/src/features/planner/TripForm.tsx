@@ -40,9 +40,18 @@ interface TripFormProps {
   /** Present when editing an existing result: returns to it without re-running. */
   onCancel?: () => void;
   submitting?: boolean;
+  onOpenWeather?: () => void;
 }
 
-export function TripForm({ initialValues, onSubmit, error, onRetry, onCancel, submitting = false }: TripFormProps) {
+export function TripForm({
+  initialValues,
+  onSubmit,
+  error,
+  onRetry,
+  onCancel,
+  submitting = false,
+  onOpenWeather,
+}: TripFormProps) {
   const [values, setValues] = useState(initialValues);
   const [attempted, setAttempted] = useState(false);
   // Server field errors stay until the user edits that field.
@@ -110,7 +119,13 @@ export function TripForm({ initialValues, onSubmit, error, onRetry, onCancel, su
     <form noValidate onSubmit={handleSubmit} aria-label="Plan a trip" className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 pb-6 pt-4 sm:px-5">
         {showErrorCard && (
-          <AnalyzeErrorCard error={error} otherMessages={server.other} onRetry={onRetry} retrying={submitting} />
+          <AnalyzeErrorCard
+            error={error}
+            otherMessages={server.other}
+            onRetry={onRetry}
+            retrying={submitting}
+            onOpenWeather={onOpenWeather}
+          />
         )}
 
         <div className="space-y-2.5">

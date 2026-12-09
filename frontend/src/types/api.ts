@@ -15,6 +15,8 @@ export type RouteSource = 'osrm_alternative' | 'osrm_via' | 'osrm_combined';
 export type RestKind = 'break_30m' | 'rest_10h';
 export type SampleInterval = 10 | 25 | 50;
 export type LngLat = [number, number];
+/** Id from GET /api/weather/providers/, e.g. "auto", "open-meteo", "weatherapi". */
+export type WeatherProviderId = string;
 
 export interface Place {
   label: string;
@@ -37,6 +39,8 @@ export interface AnalyzeRequest {
   sample_interval_mi: SampleInterval;
   apply_hos: boolean;
   scenario: ScenarioName;
+  /** Weather source to use (default "auto"). A user's API key goes in the X-Weather-Api-Key header. */
+  weather_provider?: WeatherProviderId;
 }
 
 export interface Weather {
@@ -141,6 +145,8 @@ export interface TripEcho {
   sample_interval_mi: SampleInterval;
   apply_hos: boolean;
   scenario: ScenarioName;
+  /** The weather source that was asked for (`sources.weather` names the one(s) that answered). */
+  weather_provider: WeatherProviderId;
 }
 
 export interface AnalyzeResponse {
@@ -164,6 +170,7 @@ export interface HeatmapRequest {
   departure_time: string;
   load_lb: number;
   scenario: StormScenario | null;
+  weather_provider?: WeatherProviderId;
 }
 
 export interface HeatmapGrid {
@@ -187,6 +194,39 @@ export interface HeatmapResponse {
   wind_mph: number[][];
   rain_in_hr: number[][];
   snow_in_hr: number[][];
+}
+
+export interface WeatherProvider {
+  id: WeatherProviderId;
+  label: string;
+  needs_key: boolean;
+  /** The server has its own key for this provider, so the user doesn't need one. */
+  server_key: boolean;
+  /** Where to sign up for a key (keyless providers may send an empty value). */
+  key_url: string | null;
+  note: string;
+}
+
+export interface WeatherProvidersResponse {
+  default: WeatherProviderId;
+  providers: WeatherProvider[];
+}
+
+/** Body of POST /api/weather/test/ (the key travels in the X-Weather-Api-Key header). */
+export interface WeatherTestRequest {
+  weather_provider: WeatherProviderId;
+}
+
+export interface WeatherTestResponse {
+  ok: true;
+  /** Label of the provider that answered. */
+  provider: string;
+  sample: {
+    time: string;
+    wind_mph: number;
+    temperature_f: number | null;
+    summary: string;
+  };
 }
 
 export type ApiErrorCode =

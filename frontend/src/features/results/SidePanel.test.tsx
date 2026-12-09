@@ -1,19 +1,27 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import sample from '../../mocks/analyze.sample.json';
+import catalog from '../../mocks/weather-providers.sample.json';
 import { ApiError } from '../../lib/api';
 import { useSheetStore } from '../../store/useSheetStore';
 import { useTripStore } from '../../store/useTripStore';
+import { useWeatherSourceStore } from '../../store/useWeatherSourceStore';
 import type { AnalyzeResponse } from '../../types/api';
 import { SidePanel } from './SidePanel';
 
-const api = vi.hoisted(() => ({ analyzeTrip: vi.fn(), fetchHeatmap: vi.fn(), geocode: vi.fn() }));
+const api = vi.hoisted(() => ({
+  analyzeTrip: vi.fn(),
+  fetchHeatmap: vi.fn(),
+  geocode: vi.fn(),
+  fetchWeatherProviders: vi.fn(),
+}));
 vi.mock('../../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/api')>()),
   ...api,
 }));
 
 const result = sample as unknown as AnalyzeResponse;
+const initialWeather = useWeatherSourceStore.getState();
 
 function fillAndSubmit() {
   fireEvent.click(screen.getByRole('button', { name: /Denver, CO → Salt Lake City, UT/ }));
@@ -28,6 +36,9 @@ describe('SidePanel', () => {
     api.analyzeTrip.mockReset();
     api.fetchHeatmap.mockReset().mockReturnValue(new Promise(() => {}));
     api.geocode.mockReset().mockResolvedValue({ results: [] });
+    api.fetchWeatherProviders.mockReset().mockResolvedValue(catalog);
+    useWeatherSourceStore.setState(initialWeather, true);
+    localStorage.clear();
   });
   afterEach(cleanup);
 
@@ -117,6 +128,77 @@ describe('SidePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New trip' }));
     expect(useTripStore.getState().result).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Origin' })).toHaveValue('');
+  });
+
+  it('re-runs the trip on screen as soon as a new weather source is saved', async () => {
+    api.analyzeTrip.mockResolvedValueOnce(result);
+    render(<SidePanel />);
+    fillAndSubmit();
+    await act(async () => {});
+    expect(
+      screen.getByRole('button', { name: 'Weather from Open-Meteo, chosen automatically. Change weather source' }),
+    ).toBeInTheDocument();
+
+    // The source chip opens the same settings as the header button.
+    fireEvent.click(screen.getByRole('button', { name: /^Weather from Open-Meteo/ }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('radio', { name: /MET Norway/ }));
+    const served: AnalyzeResponse = {
+      ...result,
+      trip: { ...result.trip, weather_provider: 'met-norway' },
+      sources: { ...result.sources, weather: 'MET Norway' },
+    };
+    let resolve!: (r: AnalyzeResponse) => void;
+    api.analyzeTrip.mockReturnValueOnce(new Promise<AnalyzeResponse>((r) => (resolve = r)));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(api.analyzeTrip.mock.calls[1][0]).toMatchObject({ weather_provider: 'met-norway', origin: result.trip.origin });
+    expect(screen.getByRole('heading', { name: /^Route B/ })).toBeInTheDocument(); // results stay while it runs
+    expect(screen.getByText('Updating checkpoints…')).toBeInTheDocument();
+    await act(async () => resolve(served));
+    expect(screen.getByRole('button', { name: 'Weather from MET Norway. Change weather source' })).toBeInTheDocument();
+    expect(screen.getByText(/Weather: MET Norway/)).toBeInTheDocument(); // footer
+  });
+
+  it('keeps the previous result with a notice when the new weather source fails', async () => {
+    api.analyzeTrip.mockResolvedValueOnce(result);
+    render(<SidePanel />);
+    fillAndSubmit();
+    await act(async () => {});
+
+    fireEvent.click(screen.getByRole('button', { name: 'Weather source' }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('radio', { name: /MET Norway/ }));
+    api.analyzeTrip.mockRejectedValueOnce(new ApiError('weather_unavailable', 'MET Norway did not answer.', 502));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await act(async () => {});
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Couldn’t switch the weather source');
+    expect(alert).toHaveTextContent('MET Norway did not answer. Showing the previous result.');
+    expect(screen.getByRole('heading', { name: /^Route B/ })).toBeInTheDocument();
+
+    api.analyzeTrip.mockResolvedValueOnce(result);
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(api.analyzeTrip.mock.calls[2][0]).toMatchObject({ weather_provider: 'met-norway' });
+  });
+
+  it('sends the user to the weather settings when the server wants a key', async () => {
+    api.analyzeTrip.mockRejectedValueOnce(
+      new ApiError('validation_error', 'Weather API key: Enter your WeatherAPI.com API key.', 400, {
+        weather_api_key: ['Enter your WeatherAPI.com API key.'],
+      }),
+    );
+    render(<SidePanel />);
+    fillAndSubmit();
+    await act(async () => {});
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('The weather source needs a fix');
+    expect(within(alert).getAllByText(/Enter your WeatherAPI\.com API key\./)).toHaveLength(1);
+    fireEvent.click(within(alert).getByRole('button', { name: 'Weather source' }));
+    await act(async () => {});
+    expect(screen.getByRole('dialog', { name: 'Weather source' })).toBeInTheDocument();
   });
 
   it('moves the phone bottom sheet: half for a new trip and its results, full to edit, put for a new interval', async () => {

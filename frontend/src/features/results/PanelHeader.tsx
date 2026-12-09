@@ -1,14 +1,21 @@
 import clsx from 'clsx';
-import { BookOpen } from 'lucide-react';
+import { BookOpen, CloudCog } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from '../../components/ui/Button';
 import { BrandMark } from './BrandMark';
+
+interface PanelHeaderProps {
+  onOpenRules: () => void;
+  onOpenWeather: () => void;
+  summary?: string | null;
+}
 
 /**
  * Panel title row. On phones and tablets it is also the drag area of the bottom sheet
  * (`data-sheet-drag`), and `summary` (the trip on screen) replaces the tagline so the
  * minimised sheet still says what it holds.
  */
-export function PanelHeader({ onOpenRules, summary }: { onOpenRules: () => void; summary?: string | null }) {
+export function PanelHeader({ onOpenRules, onOpenWeather, summary }: PanelHeaderProps) {
   return (
     <header
       data-sheet-drag
@@ -24,10 +31,23 @@ export function PanelHeader({ onOpenRules, summary }: { onOpenRules: () => void;
         </p>
         {summary && <p className="mt-0.5 truncate text-[12px] text-ink-muted lg:hidden">{summary}</p>}
       </div>
-      <Button variant="ghost" size="sm" onClick={onOpenRules} aria-haspopup="dialog">
-        <BookOpen aria-hidden className="size-3.5" />
-        Risk rules
-      </Button>
+      {/* Stacked, one per text line, so the title keeps its width in the 420 px panel and on
+          phones (where the icons go, too). The negative margins keep the header height. */}
+      <div className="-my-1 -ml-1 -mr-2.5 flex flex-none flex-col items-start">
+        <HeaderAction icon={<BookOpen />} label="Risk rules" onClick={onOpenRules} />
+        <HeaderAction icon={<CloudCog />} label="Weather source" onClick={onOpenWeather} />
+      </div>
     </header>
+  );
+}
+
+function HeaderAction({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="xs" onClick={onClick} aria-haspopup="dialog">
+      <span aria-hidden className="max-sm:hidden [&>svg]:size-3.5">
+        {icon}
+      </span>
+      {label}
+    </Button>
   );
 }

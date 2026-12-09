@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importActual) => {
 
 const { ApiError, analyzeTrip, fetchHeatmap } = await import('../lib/api');
 const { useTripStore } = await import('./useTripStore');
+const { useWeatherSourceStore } = await import('./useWeatherSourceStore');
 
 const sample = analyzeSample as unknown as AnalyzeResponse;
 const heatmap = heatmapSample as unknown as HeatmapResponse;
@@ -29,9 +30,12 @@ function deferred<T>(signal?: AbortSignal) {
 }
 
 const initial = useTripStore.getState();
+const initialWeather = useWeatherSourceStore.getState();
 beforeEach(() => {
   useTripStore.getState().clearResult();
   useTripStore.setState(initial, true);
+  useWeatherSourceStore.setState(initialWeather, true);
+  localStorage.clear();
 });
 afterEach(() => vi.resetAllMocks());
 
@@ -133,5 +137,75 @@ describe('heatmap loading', () => {
     await useTripStore.getState().reanalyze({ sample_interval_mi: 10 });
     await vi.waitFor(() => expect(useTripStore.getState().heatmapStatus).toBe('success'));
     expect(heatmapMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('weather source', () => {
+  const KEY = 'abcDEF0123456789abcdef0123456789';
+  /** The response a server gives for `provider` (same routes, so only the source differs). */
+  const servedBy = (provider: string): AnalyzeResponse => ({ ...sample, trip: { ...sample.trip, weather_provider: provider } });
+  const useSource = (provider: string, keys: Record<string, string> = {}) =>
+    useWeatherSourceStore.getState().save(provider, keys);
+
+  it('asks for the saved source, also when re-running a trip that used another one', async () => {
+    useSource('met-norway');
+    analyzeMock.mockResolvedValueOnce(servedBy('met-norway'));
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    expect(analyzeMock.mock.calls[0][0].weather_provider).toBe('met-norway');
+    expect(heatmapMock.mock.calls[0][0].weather_provider).toBe('met-norway');
+
+    useSource('weatherapi', { weatherapi: KEY });
+    analyzeMock.mockResolvedValueOnce(servedBy('weatherapi'));
+    await useTripStore.getState().reanalyze({ sample_interval_mi: 10 });
+    expect(analyzeMock.mock.calls[1][0]).toMatchObject({ weather_provider: 'weatherapi', sample_interval_mi: 10 });
+    // The key is the API client's business: it never sits in the store's requests.
+    expect(JSON.stringify(useTripStore.getState().lastRequest)).not.toContain(KEY);
+  });
+
+  it('fetches the heatmap again when the source changes, even for the same routes', async () => {
+    analyzeMock.mockResolvedValueOnce(servedBy('auto'));
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    await vi.waitFor(() => expect(useTripStore.getState().heatmapStatus).toBe('success'));
+
+    useSource('met-norway');
+    analyzeMock.mockResolvedValueOnce(servedBy('met-norway'));
+    await useTripStore.getState().refreshWeather();
+    await vi.waitFor(() => expect(heatmapMock).toHaveBeenCalledTimes(2));
+    expect(heatmapMock.mock.calls[1][0].weather_provider).toBe('met-norway');
+  });
+
+  it('fetches the heatmap again when only the key changes', async () => {
+    useSource('weatherapi', { weatherapi: KEY });
+    analyzeMock.mockResolvedValue(servedBy('weatherapi'));
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    await vi.waitFor(() => expect(useTripStore.getState().heatmapStatus).toBe('success'));
+
+    useSource('weatherapi', { weatherapi: `${KEY}x` });
+    await useTripStore.getState().refreshWeather();
+    await vi.waitFor(() => expect(heatmapMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('restarts a re-run in flight with the new source, keeping its change', async () => {
+    analyzeMock.mockResolvedValueOnce(servedBy('auto'));
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+
+    analyzeMock.mockImplementationOnce((_req, signal) => deferred<AnalyzeResponse>(signal).promise);
+    void useTripStore.getState().reanalyze({ sample_interval_mi: 50 });
+    useSource('open-meteo');
+    analyzeMock.mockResolvedValueOnce(servedBy('open-meteo'));
+    await useTripStore.getState().refreshWeather();
+
+    expect(analyzeMock.mock.calls[1][1]?.aborted).toBe(true);
+    expect(analyzeMock.mock.calls[2][0]).toMatchObject({ sample_interval_mi: 50, weather_provider: 'open-meteo' });
+    expect(useTripStore.getState().result?.trip.weather_provider).toBe('open-meteo');
+  });
+
+  it('does nothing when no trip is on screen', async () => {
+    await useTripStore.getState().refreshWeather();
+    expect(analyzeMock).not.toHaveBeenCalled();
   });
 });

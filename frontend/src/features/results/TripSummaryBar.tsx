@@ -1,4 +1,4 @@
-import { ArrowRight, Pencil, Plus } from 'lucide-react';
+import { ArrowRight, ChevronRight, CloudSun, Pencil, Plus } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { Spinner } from '../../components/ui/Spinner';
@@ -10,6 +10,9 @@ const OPTIONS = SAMPLE_INTERVALS.map((mi) => ({ value: mi, label: String(mi), ar
 
 interface TripSummaryBarProps {
   trip: TripEcho;
+  /** Provider(s) that served the forecasts (`sources.weather`). */
+  weatherSource: string;
+  onOpenWeather: () => void;
   /** Interval currently shown (or being loaded). */
   interval: SampleInterval;
   busy: boolean;
@@ -18,7 +21,18 @@ interface TripSummaryBarProps {
   onNewTrip: () => void;
 }
 
-export function TripSummaryBar({ trip, interval, busy, onIntervalChange, onEdit, onNewTrip }: TripSummaryBarProps) {
+export function TripSummaryBar({
+  trip,
+  weatherSource,
+  onOpenWeather,
+  interval,
+  busy,
+  onIntervalChange,
+  onEdit,
+  onNewTrip,
+}: TripSummaryBarProps) {
+  // Servers from before the weather source setting don't echo it, and always chose automatically.
+  const automatic = (trip.weather_provider ?? 'auto') === 'auto';
   return (
     <div className="border-b border-line px-4 pb-2.5 pt-3 sm:px-5">
       <p
@@ -42,6 +56,20 @@ export function TripSummaryBar({ trip, interval, busy, onIntervalChange, onEdit,
         </span>
         <span>HOS {trip.apply_hos ? 'on' : 'off'}</span>
       </p>
+
+      <button
+        type="button"
+        onClick={onOpenWeather}
+        aria-haspopup="dialog"
+        aria-label={`Weather from ${weatherSource}${automatic ? ', chosen automatically' : ''}. Change weather source`}
+        className="group mt-2 inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border border-line bg-surface-800 pl-2 pr-1.5 text-[11.5px] transition-colors hover:border-line-strong hover:bg-surface-700"
+      >
+        <CloudSun aria-hidden className="size-3.5 flex-none text-accent-400" />
+        <span className="flex-none text-ink-faint">Weather</span>
+        <span className="truncate font-medium text-ink">{weatherSource}</span>
+        {automatic && <span className="flex-none text-ink-faint">· Auto</span>}
+        <ChevronRight aria-hidden className="size-3 flex-none text-ink-faint transition-colors group-hover:text-ink" />
+      </button>
 
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span aria-hidden className="text-[12px] text-ink-faint" title="Checkpoint spacing">

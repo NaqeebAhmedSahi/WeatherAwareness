@@ -4,6 +4,7 @@ import { useSheetStore } from '../../store/useSheetStore';
 import { useTripStore } from '../../store/useTripStore';
 import type { AnalyzeRequest, SampleInterval } from '../../types/api';
 import { TripForm } from '../planner/TripForm';
+import { WeatherSourceDialog } from '../weather/WeatherSourceDialog';
 import { defaultFormValues, formValuesFromRequest } from '../planner/formModel';
 import { PanelHeader } from './PanelHeader';
 import { PlanningState } from './PlanningState';
@@ -11,7 +12,12 @@ import { ResultsView } from './ResultsView';
 import { RulesDialog } from './RulesDialog';
 
 /** What the in-flight (or last) analyze call was for — decides how loading/errors are shown. */
-type RunKind = 'trip' | 'interval';
+type RunKind = 'trip' | 'interval' | 'weather';
+
+const RERUN_ERROR_TITLE: Record<Exclude<RunKind, 'trip'>, string> = {
+  interval: 'Couldn’t update the checkpoints',
+  weather: 'Couldn’t switch the weather source',
+};
 
 const moveSheet = (snap: 'half' | 'full') => useSheetStore.getState().setSnap(snap);
 
@@ -28,12 +34,14 @@ export function SidePanel() {
   const lastRequest = useTripStore((s) => s.lastRequest);
   const analyze = useTripStore((s) => s.analyze);
   const reanalyze = useTripStore((s) => s.reanalyze);
+  const refreshWeather = useTripStore((s) => s.refreshWeather);
   const clearResult = useTripStore((s) => s.clearResult);
 
   const [editing, setEditing] = useState(false);
   const [runKind, setRunKindState] = useState<RunKind>('trip');
   const [formKey, setFormKey] = useState(0);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [weatherOpen, setWeatherOpen] = useState(false);
   const runKindRef = useRef<RunKind>('trip');
   const setRunKind = (kind: RunKind) => {
     runKindRef.current = kind;
@@ -64,8 +72,8 @@ export function SidePanel() {
 
   const retry = () => {
     if (!lastRequest) return;
-    if (runKind === 'interval') void analyze(lastRequest);
-    else void submitTrip(lastRequest);
+    if (runKind === 'trip') void submitTrip(lastRequest);
+    else void analyze(lastRequest);
   };
 
   const editTrip = () => {
@@ -86,6 +94,16 @@ export function SidePanel() {
   const showResults = result != null && !editing && !tripLoading;
   const tripError = status === 'error' && runKind === 'trip' ? error : null;
 
+  // A new weather source applies at once: the trip on screen (or being planned) runs again with
+  // it. While a trip is edited, the next submit picks it up.
+  const weatherSourceSaved = () => {
+    if (tripLoading && lastRequest) void submitTrip(lastRequest);
+    else if (showResults) {
+      setRunKind('weather');
+      void refreshWeather();
+    }
+  };
+
   let body;
   if (tripLoading) {
     body = <PlanningState request={lastRequest} />;
@@ -95,8 +113,10 @@ export function SidePanel() {
         result={result}
         interval={loading && lastRequest ? lastRequest.sample_interval_mi : result.trip.sample_interval_mi}
         busy={loading}
-        rerunError={status === 'error' && runKind === 'interval' ? error : null}
+        rerunError={status === 'error' && runKind !== 'trip' ? error : null}
+        rerunErrorTitle={RERUN_ERROR_TITLE[runKind === 'weather' ? 'weather' : 'interval']}
         onRetry={retry}
+        onOpenWeather={() => setWeatherOpen(true)}
         onIntervalChange={changeInterval}
         onEdit={editTrip}
         onNewTrip={newTrip}
@@ -114,6 +134,7 @@ export function SidePanel() {
         onRetry={retry}
         onCancel={editing && result ? () => setEditing(false) : undefined}
         submitting={loading}
+        onOpenWeather={() => setWeatherOpen(true)}
       />
     );
   }
@@ -131,9 +152,15 @@ export function SidePanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col max-lg:flex-1">
-      <PanelHeader onOpenRules={() => setRulesOpen(true)} summary={summary} />
+      <PanelHeader onOpenRules={() => setRulesOpen(true)} onOpenWeather={() => setWeatherOpen(true)} summary={summary} />
       {body}
       <RulesDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <WeatherSourceDialog
+        open={weatherOpen}
+        onClose={() => setWeatherOpen(false)}
+        onSaved={weatherSourceSaved}
+        updatesTrip={showResults || tripLoading}
+      />
     </div>
   );
 }

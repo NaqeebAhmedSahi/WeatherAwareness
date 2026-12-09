@@ -1,0 +1,61 @@
+{
+  "default": "auto",
+  "providers": [
+    {
+      "id": "auto",
+      "label": "Automatic",
+      "needs_key": false,
+      "server_key": false,
+      "key_url": "",
+      "note": "Open-Meteo first, then backups when it is busy."
+    },
+    {
+      "id": "open-meteo",
+      "label": "Open-Meteo",
+      "needs_key": false,
+      "server_key": false,
+      "key_url": "",
+      "note": "Free, no key. Hourly for 16 days."
+    },
+    {
+      "id": "met-norway",
+      "label": "MET Norway",
+      "needs_key": false,
+      "server_key": false,
+      "key_url": "",
+      "note": "Free, no key. Hourly for about 2.5 days, then every 6 hours."
+    },
+    {
+      "id": "weatherapi",
+      "label": "WeatherAPI.com",
+      "needs_key": true,
+      "server_key": false,
+      "key_url": "https://www.weatherapi.com/signup.aspx",
+      "note": "Free key. Hourly for 3 days, with snowfall."
+    },
+    {
+      "id": "pirate-weather",
+      "label": "Pirate Weather",
+      "needs_key": true,
+      "server_key": true,
+      "key_url": "https://pirate-weather.apiable.io/",
+      "note": "Free key. Hourly for 7 days, with precipitation type."
+    },
+    {
+      "id": "visual-crossing",
+      "label": "Visual Crossing",
+      "needs_key": true,
+      "server_key": false,
+      "key_url": "https://www.visualcrossing.com/sign-up",
+      "note": "Free key with a small daily quota. Hourly for 15 days."
+    },
+    {
+      "id": "openweathermap",
+      "label": "OpenWeatherMap",
+      "needs_key": true,
+      "server_key": false,
+      "key_url": "https://home.openweathermap.org/users/sign_up",
+      "note": "Key with the One Call 3.0 plan. Hourly for 48 hours."
+    }
+  ]
+}

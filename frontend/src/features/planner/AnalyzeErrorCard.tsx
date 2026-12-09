@@ -1,7 +1,8 @@
-import { CircleAlert, RotateCw } from 'lucide-react';
+import { CircleAlert, CloudCog, RotateCw } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Notice } from '../../components/ui/Notice';
 import type { AppError } from '../../store/useTripStore';
+import { isWeatherSourceError } from '../weather/weatherSourceModel';
 
 const TITLES: Record<string, string> = {
   validation_error: 'Some trip details need a fix',
@@ -29,22 +30,33 @@ export function AnalyzeErrorCard({
   otherMessages = [],
   onRetry,
   retrying = false,
+  onOpenWeather,
 }: {
   error: AppError;
   /** Server validation messages that don't belong to a visible field. */
   otherMessages?: string[];
   onRetry?: () => void;
   retrying?: boolean;
+  /** Opens the weather source settings, offered when they caused the error. */
+  onOpenWeather?: () => void;
 }) {
   const retryable = RETRYABLE.has(error.code) && onRetry;
+  const weatherSettings = isWeatherSourceError(error) && onOpenWeather;
+  // The summary message often repeats a field message already.
+  const extra = otherMessages.filter((m) => !error.message.includes(m));
   return (
     <Notice
       role="alert"
       tone="danger"
       icon={<CircleAlert />}
-      title={TITLES[error.code] ?? TITLES.internal_error}
+      title={weatherSettings ? 'The weather source needs a fix' : (TITLES[error.code] ?? TITLES.internal_error)}
       action={
-        retryable ? (
+        weatherSettings ? (
+          <Button size="sm" onClick={onOpenWeather}>
+            <CloudCog aria-hidden className="size-3.5" />
+            Weather source
+          </Button>
+        ) : retryable ? (
           <Button size="sm" onClick={onRetry} disabled={retrying}>
             <RotateCw className="size-3.5" />
             Retry
@@ -53,9 +65,9 @@ export function AnalyzeErrorCard({
       }
     >
       <p>{error.message}</p>
-      {otherMessages.length > 0 && (
+      {extra.length > 0 && (
         <ul className="mt-1 list-disc pl-4">
-          {otherMessages.map((m) => (
+          {extra.map((m) => (
             <li key={m}>{m}</li>
           ))}
         </ul>

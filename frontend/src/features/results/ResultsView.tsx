@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { RotateCw } from 'lucide-react';
+import { CloudCog, RotateCw } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Notice } from '../../components/ui/Notice';
 import { RiskSwatch } from '../../components/ui/RiskBadge';
@@ -8,6 +8,7 @@ import { RISK_LABEL, RISK_LEVELS } from '../../lib/risk';
 import { selectSelectedRoute, useTripStore } from '../../store/useTripStore';
 import type { AppError } from '../../store/useTripStore';
 import type { AnalyzeResponse, SampleInterval } from '../../types/api';
+import { isWeatherSourceError } from '../weather/weatherSourceModel';
 import { CheckpointList } from './CheckpointList';
 import { RecommendationCard } from './RecommendationCard';
 import { ResultBanners } from './ResultBanners';
@@ -22,7 +23,9 @@ interface ResultsViewProps {
   busy: boolean;
   /** The last re-run failed; the previous result is still shown. */
   rerunError: AppError | null;
+  rerunErrorTitle?: string;
   onRetry: () => void;
+  onOpenWeather: () => void;
   onIntervalChange: (mi: SampleInterval) => void;
   onEdit: () => void;
   onNewTrip: () => void;
@@ -33,7 +36,9 @@ export function ResultsView({
   interval,
   busy,
   rerunError,
+  rerunErrorTitle = 'Couldn’t update the checkpoints',
   onRetry,
+  onOpenWeather,
   onIntervalChange,
   onEdit,
   onNewTrip,
@@ -47,6 +52,8 @@ export function ResultsView({
     <div className="min-h-0 flex-1 overflow-y-auto">
       <TripSummaryBar
         trip={result.trip}
+        weatherSource={result.sources.weather}
+        onOpenWeather={onOpenWeather}
         interval={interval}
         busy={busy}
         onIntervalChange={onIntervalChange}
@@ -63,12 +70,19 @@ export function ResultsView({
             <Notice
               role="alert"
               tone="danger"
-              title="Couldn’t update the checkpoints"
+              title={rerunErrorTitle}
               action={
-                <Button size="sm" onClick={onRetry}>
-                  <RotateCw aria-hidden className="size-3.5" />
-                  Retry
-                </Button>
+                isWeatherSourceError(rerunError) ? (
+                  <Button size="sm" onClick={onOpenWeather}>
+                    <CloudCog aria-hidden className="size-3.5" />
+                    Weather source
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={onRetry}>
+                    <RotateCw aria-hidden className="size-3.5" />
+                    Retry
+                  </Button>
+                )
               }
             >
               {rerunError.message} Showing the previous result.

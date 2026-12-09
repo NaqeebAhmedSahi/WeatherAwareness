@@ -52,6 +52,7 @@ This app answers one question: **which route should this truck take, leaving at 
 | Map | Routes coloured by risk, route labels, checkpoint popups, origin and destination conditions, rest stop markers, the truck's position at any hour |
 | Heatmap | Corridor grid with 49 hourly frames (0 to 48 h), a slider and play button, and risk, wind, rain or snow views |
 | Display | Night and day themes, four map styles (Dark, Light, Streets, Satellite). The choice is remembered in the browser |
+| Weather source | A settings dialog to pick the forecast provider: Automatic, a keyless one (Open-Meteo, MET Norway) or a keyed one with your own API key, which can be tested before saving. The panel shows which provider served the trip |
 | Mobile | The map fills the screen and the trip panel is a bottom sheet with a grab handle. Drag or tap it to switch between a peek, half screen and full screen |
 | Demo mode | A clearly labelled "Simulate storm" switch adds a synthetic storm to the live forecast, so the rules can be seen working on a calm day |
 
@@ -85,6 +86,7 @@ Key details:
 - **Weather at the ETA.** Wind, gusts and temperature come from the forecast hour nearest the ETA. Rain and snow come from the hourly total that covers the ETA. Everything runs in UTC and is shown in your local time.
 - **Fewer calls.** Checkpoint coordinates are snapped to a 0.05° grid (about 3.5 miles), so nearby checkpoints share one forecast. Many locations go in one Open-Meteo request, and results are cached.
 - **Weather failover.** If Open-Meteo is rate-limited or down, the locations it couldn't serve go to the next provider in the chain (MET Norway by default, no key needed). A provider that ran out of quota is skipped until the quota resets. The response names the provider used, and the app shows a note when a backup served the trip. See [Weather providers and API keys](#weather-providers-and-api-keys).
+- **Weather source setting.** The provider can also be picked in the app. The picked provider is asked first, with the user's own key when it needs one, and the chain above backs it up. If the picked provider fails (for example it rejects the key), the trip still loads and a note says why and which provider served it instead.
 - **Heatmap.** A grid is laid over the routes' corridor (6% of the longest route each side, 20 to 60 miles). Each cell gets 49 hourly risk scores on the same scale as the checkpoints, so a red patch means the same thing as a red checkpoint. The browser pre-renders the frames so the slider moves instantly.
 
 ## Architecture
@@ -119,7 +121,7 @@ flowchart LR
 | Weather | Open-Meteo hourly forecast, failing over to MET Norway and optional keyed providers | Free and keyless. Hourly wind, gusts, rain and snow, many locations per request. Backups keep the app working when a quota runs out |
 | Geocoding | Photon for autocomplete, Nominatim as a fallback on submit | Free and keyless. Nominatim's policy forbids autocomplete, so suggestions never use it |
 
-**No API keys are needed.** Every provider is free and keyless. Their URLs can be changed with environment variables.
+**No API keys are needed.** The default providers are free and keyless. Keyed providers are optional: pick one in the app with your own key, or set its key on the server. Provider URLs can be changed with environment variables.
 
 ## Project structure
 
@@ -224,6 +226,8 @@ All endpoints are under `/api/` and return JSON.
 | GET | `/api/geocode/?q=<text>&limit=5` | Place suggestions for autocomplete |
 | POST | `/api/analyze/` | Routes, checkpoints, risk and the recommendation |
 | POST | `/api/heatmap/` | Corridor weather grid for the 0-48 h slider |
+| GET | `/api/weather/providers/` | Weather sources the app can pick, and which need a key |
+| POST | `/api/weather/test/` | One small forecast from a source, to check a key before saving it |
 
 ### POST /api/analyze/
 
@@ -247,12 +251,20 @@ All endpoints are under `/api/` and return JSON.
 | `sample_interval_mi` | 10, 25 or 50 |
 | `apply_hos` | Optional, default `true` |
 | `scenario` | Optional. `"live"` (default) or `"storm_demo"` for the simulated storm |
+| `weather_provider` | Optional. `"auto"` (default) or a provider id from `/api/weather/providers/` |
+| `X-Weather-Api-Key` header | The user's key for a keyed `weather_provider`. Required when the server has no key for it. Never put in the body or URL |
 
-The response holds `trip` (resolved places and settings), `routes` (each with `geometry`, `distance_mi`, `drive_duration_min`, `total_duration_min`, `departure_time`, `arrival_time`, `rest_stops`, `checkpoints` and `risk_summary`), `recommendation` (`route_id`, `ranking`, `headline`, `reasons`) and `warnings`. Each checkpoint has `mile`, `lat`, `lng`, `eta`, `forecast_time`, `weather` (wind, gusts, rain, snow, temperature) and `risk` (level per factor, the load rule that fired, and the reasons).
+The response holds `trip` (resolved places and settings, including `weather_provider`), `routes` (each with `geometry`, `distance_mi`, `drive_duration_min`, `total_duration_min`, `departure_time`, `arrival_time`, `rest_stops`, `checkpoints` and `risk_summary`), `recommendation` (`route_id`, `ranking`, `headline`, `reasons`) and `warnings`. Each checkpoint has `mile`, `lat`, `lng`, `eta`, `forecast_time`, `weather` (wind, gusts, rain, snow, temperature) and `risk` (level per factor, the load rule that fired, and the reasons).
 
 ### POST /api/heatmap/
 
-Takes the displayed route polylines, the departure time, the load and the scenario. Returns `hour_count` (49), hourly `times`, the `grid` definition, the corridor `cells`, and per cell and hour: `score` (0 to 4, its whole number equals the risk level), `wind_mph`, `rain_in_hr` and `snow_in_hr`.
+Takes the displayed route polylines, the departure time, the load and the scenario. Returns `hour_count` (49), hourly `times`, the `grid` definition, the corridor `cells`, and per cell and hour: `score` (0 to 4, its whole number equals the risk level), `wind_mph`, `rain_in_hr` and `snow_in_hr`. It accepts the same `weather_provider` field and key header as analyze.
+
+### Weather source endpoints
+
+`GET /api/weather/providers/` returns `{"default": "auto", "providers": [...]}`. Each provider has `id`, `label`, `needs_key`, `server_key` (the server already has a key, so the user needn't enter one), `key_url` (where to get a free key) and `note`.
+
+`POST /api/weather/test/` takes `{"weather_provider": "weatherapi"}` plus the key header. It skips caches and returns `{"ok": true, "provider": "WeatherAPI.com", "sample": {"time", "wind_mph", "temperature_f", "summary"}}`, or the usual error, for example 502 `weather_unavailable` with "WeatherAPI.com rejected the API key. Check the key and that your plan includes this API."
 
 ### Errors
 
@@ -298,6 +310,15 @@ Providers are tried in the order of `WEATHER_PROVIDERS`. Each one only gets the 
 Default order: `open-meteo,weatherapi,pirate-weather,visual-crossing,openweathermap,met-norway`.
 
 To add keys on Railway (or any host), open the service's **Variables** and add the key variables you have, for example `WEATHERAPI_KEY`. Railway redeploys with them. Keys are read only from environment variables, never stored in the repo, and replaced by `***` in logs. Locally, put them in a `.env` file at the repo root (see `.env.example`), which git ignores.
+
+### Choosing a source in the app
+
+The **Weather source** button in the results panel opens the setting. Automatic uses the chain above. Picking a provider puts it first, and the rest of the chain backs it up.
+
+- A keyed provider asks for an API key before it can be saved, with a link to get a free key and a **Test key** button.
+- The key is kept only in the browser (`localStorage`), sent only to this app's server in the `X-Weather-Api-Key` header, and used only for that provider's requests. The server never stores it, never echoes it and replaces it with `***` in logs. Caches and cooldowns for a user's key are kept apart from everyone else's, keyed by a hash of the key.
+- Keys must be letters, digits, `-` or `_` (8 to 128 characters), so a key can't change the provider URL it goes into.
+- Changing the source re-runs the loaded trip at once, and the panel names the provider that served it.
 
 All providers are converted to the same units and hour convention before the risk rules run, so a checkpoint is classified the same way whichever provider served it. Backup providers take one location per request, so a heatmap from a backup takes a few seconds longer.
 
@@ -345,8 +366,8 @@ cd frontend && npm run typecheck && npm test    # frontend suite
 make lint                                       # ruff (check + format) and oxlint
 ```
 
-- **Backend:** every risk-table edge (just below, at and just above) and every load-rule boundary, rest scheduling, checkpoint placement and ETAs, mileage attribution, each step of the ranking, the provider clients against recorded responses, every validation rule and error code, and the exact shape of the analyze and heatmap responses.
-- **Frontend:** form validation and the exact request it sends, autocomplete keyboard behaviour, the risk ribbon, colour ramps at each threshold, heatmap interpolation, the bottom sheet, themes and map styles.
+- **Backend:** every risk-table edge (just below, at and just above) and every load-rule boundary, rest scheduling, checkpoint placement and ETAs, mileage attribution, each step of the ranking, the provider clients against recorded responses, failover and the weather source choice (key validation, per-key caches, rejected keys), every validation rule and error code, and the exact shape of the analyze and heatmap responses.
+- **Frontend:** form validation and the exact request it sends, autocomplete keyboard behaviour, the risk ribbon, colour ramps at each threshold, heatmap interpolation, the bottom sheet, themes, map styles and the weather source setting.
 - **Live-network tests** are opt-in: `RUN_LIVE=1 pytest -m live`.
 
 ## Deploy

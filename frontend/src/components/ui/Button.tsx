@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import type { ComponentPropsWithRef } from 'react';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg';
 
 const VARIANT: Record<ButtonVariant, string> = {
   // Amber is reserved for the one primary action on screen.
@@ -13,6 +13,7 @@ const VARIANT: Record<ButtonVariant, string> = {
 };
 
 const SIZE: Record<ButtonSize, string> = {
+  xs: 'h-6 gap-1 rounded-md px-2 text-[11.5px]',
   sm: 'h-7 gap-1.5 rounded-md px-2.5 text-[12px]',
   md: 'h-9 gap-2 rounded-lg px-3.5 text-[13px]',
   lg: 'h-11 gap-2 rounded-lg px-5 text-[14px]',

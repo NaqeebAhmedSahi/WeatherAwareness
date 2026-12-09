@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import { ApiError, analyzeTrip, fetchHeatmap } from '../lib/api';
 import type { AnalyzeRequest, AnalyzeResponse, HeatmapRequest, HeatmapResponse } from '../types/api';
+import { useWeatherSourceStore } from './useWeatherSourceStore';
 
 export type AsyncStatus = 'idle' | 'loading' | 'success' | 'error';
 export type HeatmapMetric = 'risk' | 'wind' | 'rain' | 'snow';
@@ -43,9 +44,12 @@ interface TripState {
   forecastHour: number;
   isPlaying: boolean;
 
+  /** Plan a trip. It always uses the weather source saved in the settings. */
   analyze: (req: AnalyzeRequest) => Promise<void>;
   /** Re-run the last trip with a change (e.g. a different sample interval). */
   reanalyze: (patch: Partial<AnalyzeRequest>) => Promise<void>;
+  /** The weather source changed: re-run the trip on screen (or the re-run in flight) with it. */
+  refreshWeather: () => Promise<void>;
   loadHeatmap: () => Promise<void>;
   selectRoute: (id: string | null) => void;
   hoverRoute: (id: string | null) => void;
@@ -62,11 +66,20 @@ let heatmapController: AbortController | null = null;
 /** Request body of the heatmap that is loading or loaded, to skip identical refetches. */
 let heatmapKey: string | null = null;
 
+const savedWeatherProvider = () => useWeatherSourceStore.getState().provider;
+
+// A heatmap fetched with another weather source (provider or API key) is never reused.
+useWeatherSourceStore.subscribe((s, prev) => {
+  if (s.provider !== prev.provider || s.keys !== prev.keys) heatmapKey = null;
+});
+
 const heatmapRequestFor = (result: AnalyzeResponse): HeatmapRequest => ({
   routes: result.routes.map((r) => r.geometry.coordinates),
   departure_time: result.trip.departure_time,
   load_lb: result.trip.load_lb,
   scenario: result.scenario,
+  // Same source as the analysis on screen (servers that predate the setting don't echo it).
+  weather_provider: result.trip.weather_provider ?? savedWeatherProvider(),
 });
 
 const toAppError = (err: unknown): AppError =>
@@ -92,12 +105,14 @@ export const useTripStore = create<TripState>()((set, get) => ({
   forecastHour: 0,
   isPlaying: false,
 
-  analyze: async (req) => {
+  analyze: async (trip) => {
     analyzeController?.abort();
     // The current heatmap keeps loading: it belongs to the result still on screen, which stays
     // if this request fails. A successful result replaces it via loadHeatmap(), which aborts it.
     const controller = new AbortController();
     analyzeController = controller;
+    // Re-runs pass an echoed trip that names the source it used; the saved setting wins.
+    const req: AnalyzeRequest = { ...trip, weather_provider: savedWeatherProvider() };
     set({ lastRequest: req, analyzeStatus: 'loading', analyzeError: null, isPlaying: false });
     try {
       const result = await analyzeTrip(req, controller.signal);
@@ -134,6 +149,13 @@ export const useTripStore = create<TripState>()((set, get) => ({
     const base: AnalyzeRequest | null = result ? { ...result.trip } : lastRequest;
     if (!base) return;
     await get().analyze({ ...base, ...patch });
+  },
+
+  refreshWeather: async () => {
+    const { analyzeStatus, lastRequest, result } = get();
+    // A re-run in flight (e.g. a new sample interval) is restarted so its change isn't lost.
+    if (analyzeStatus === 'loading' && lastRequest) await get().analyze(lastRequest);
+    else if (result) await get().reanalyze({});
   },
 
   loadHeatmap: async () => {
