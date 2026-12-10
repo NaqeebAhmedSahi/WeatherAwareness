@@ -281,6 +281,24 @@ class TripRequest:
     scenario: ScenarioName = "live"
     weather: WeatherChoice = WeatherChoice()
     storm_count: int = 1  # simulated storms when scenario is "storm_demo" (1 to MAX_STORMS)
+    # The clock the simulated storms are timed for. None: now, rounded up to the quarter hour.
+    # A re-run sends back the one it was given, so its storms stay exactly where they were.
+    storm_timed_for: datetime | None = None
+
+
+@dataclass(frozen=True)
+class DepartureSuggestion:
+    """A later departure at which one route avoids Severe and No Travel weather.
+
+    Only made when every route crosses Severe or No Travel weather at the chosen departure.
+    ``departure_time`` is None when no departure within ``searched_hours`` clears any route.
+    """
+
+    searched_hours: int
+    departure_time: datetime | None = None
+    route_id: str | None = None
+    wait_min: float | None = None  # after the chosen departure
+    high_miles: float | None = None  # High-risk miles left on that route
 
 
 @dataclass
@@ -295,6 +313,8 @@ class AnalyzeResult:
     storms: list[StormScenario] = field(default_factory=list)  # simulated, first on the fastest
     generated_at: datetime | None = None
     weather_sources: list[str] = field(default_factory=list)  # provider labels, primary first
+    departure_suggestion: DepartureSuggestion | None = None
+    storm_timed_for: datetime | None = None  # None unless the storm demo is on
 
     @property
     def scenario(self) -> StormScenario | None:

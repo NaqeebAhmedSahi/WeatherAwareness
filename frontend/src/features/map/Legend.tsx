@@ -131,7 +131,10 @@ export function Legend() {
               {hasStorm && (
                 <li className="flex items-center gap-2">
                   <span aria-hidden className="size-4 flex-none rounded-full border border-dashed border-fuchsia-200/80 light:border-fuchsia-600/80" />
-                  Simulated storm (demo)
+                  <span>
+                    Simulated storm (demo)
+                    <span className="block text-ink-faint">Dashed: core, High or worse. Dotted: outer edge.</span>
+                  </span>
                 </li>
               )}
             </ul>

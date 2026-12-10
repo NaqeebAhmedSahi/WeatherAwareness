@@ -210,6 +210,74 @@ def test_all_routes_no_travel_warns(providers):
     assert any("delaying departure" in w for w in result.warnings)
 
 
+def test_no_suggestion_when_a_route_is_clear(providers):
+    result = analyze_trip(trip())
+    assert result.departure_suggestion is None
+
+
+def test_suggests_the_first_departure_after_severe_weather_passes(providers):
+    departure = NOW.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    passes = departure + timedelta(hours=5)
+    # 60 mph winds everywhere until `passes`, calm after.
+    providers.weather_conditions = lambda lat, lng, t: (
+        {"wind": 60.0} if t < passes.timestamp() else {}
+    )
+    result = analyze_trip(trip(departure_time=departure), now=NOW)
+    suggestion = result.departure_suggestion
+    assert suggestion is not None and suggestion.departure_time is not None
+    # Wind is hourly: the 05:00 reading covers a truck passing up to 05:29.
+    assert (
+        passes - timedelta(minutes=30)
+        <= suggestion.departure_time
+        <= passes + timedelta(minutes=30)
+    )
+    assert suggestion.wait_min == (suggestion.departure_time - departure).total_seconds() / 60
+    assert suggestion.departure_time.minute % 15 == 0
+
+    later = analyze_trip(trip(departure_time=suggestion.departure_time), now=NOW)
+    clear = next(r for r in later.routes if r.id == suggestion.route_id)
+    assert clear.risk_summary.miles(RiskLevel.SEVERE) == 0
+    assert clear.risk_summary.miles(RiskLevel.NO_TRAVEL) == 0
+    assert later.departure_suggestion is None
+
+
+def test_says_so_when_no_departure_clears_in_24h(providers):
+    providers.weather_conditions = lambda lat, lng, t: {"wind": 60.0}
+    suggestion = analyze_trip(trip(), now=NOW).departure_suggestion
+    assert suggestion is not None
+    assert suggestion.departure_time is None and suggestion.route_id is None
+    assert suggestion.searched_hours == 24
+
+
+def test_storm_demo_suggestion_reproduces_on_rerun(providers):
+    timed_for = storm_clock(NOW)
+    first = analyze_trip(
+        trip(scenario="storm_demo", storm_count=3, load_lb=42_000, departure_time=timed_for),
+        now=NOW,
+    )
+    assert first.storm_timed_for == timed_for
+    suggestion = first.departure_suggestion
+    assert suggestion is not None and suggestion.departure_time is not None
+    assert suggestion.departure_time > timed_for
+
+    # Clicked a while later: the storm clock sent back keeps the same storms.
+    rerun = analyze_trip(
+        trip(
+            scenario="storm_demo",
+            storm_count=3,
+            load_lb=42_000,
+            departure_time=suggestion.departure_time,
+            storm_timed_for=timed_for,
+        ),
+        now=NOW + timedelta(minutes=40),
+    )
+    assert rerun.storms == first.storms
+    clear = next(r for r in rerun.routes if r.id == suggestion.route_id)
+    assert clear.risk_summary.miles(RiskLevel.SEVERE) == 0
+    assert clear.risk_summary.miles(RiskLevel.NO_TRAVEL) == 0
+    assert clear.is_recommended
+
+
 def test_same_location(providers):
     with pytest.raises(SameLocation):
         analyze_trip(trip(destination=PlaceQuery("Downtown", lat=43.0390, lng=-87.9100)))

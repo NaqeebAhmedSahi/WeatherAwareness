@@ -25,6 +25,7 @@ from trips.services.domain import (
     AnalyzedRoute,
     AnalyzeResult,
     Checkpoint,
+    DepartureSuggestion,
     HeatmapResult,
     LngLat,
     Place,
@@ -47,6 +48,9 @@ MIN_LOAD_LB = 1
 MAX_LOAD_LB = 200_000
 DEPARTURE_MAX_PAST = timedelta(hours=2)
 DEPARTURE_MAX_FUTURE = timedelta(days=7)
+# A storm clock sent back by a re-run may be this old (the suggested wait is at most 24 h).
+STORM_CLOCK_MAX_AGE = timedelta(days=2)
+STORM_CLOCK_MAX_AHEAD = timedelta(hours=1)
 MAX_HEATMAP_ROUTES = 3
 MAX_HEATMAP_POINTS = 5_000
 SOURCES = {"routing": "OSRM", "geocoding": "Photon (OpenStreetMap)", "weather": "Open-Meteo"}
@@ -256,6 +260,18 @@ class AnalyzeRequestSerializer(WeatherSourceSerializer):
     storm_count = serializers.IntegerField(
         min_value=1, max_value=MAX_STORMS, required=False, default=1
     )
+    # Echoed as trip.storm_timed_for. Sent back on a re-run to keep the same simulated storms.
+    storm_timed_for = AwareDateTimeField(required=False, allow_null=True, default=None)
+
+    def validate_storm_timed_for(self, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        now = dj_timezone.now()
+        if not now - STORM_CLOCK_MAX_AGE <= value <= now + STORM_CLOCK_MAX_AHEAD:
+            raise serializers.ValidationError(
+                "This storm is too old to reuse. Plan the trip again for a new one."
+            )
+        return value
 
     def to_trip_request(self) -> TripRequest:
         data = self.validated_data
@@ -269,6 +285,7 @@ class AnalyzeRequestSerializer(WeatherSourceSerializer):
             scenario=data["scenario"],
             weather=self.weather_choice(),
             storm_count=int(data["storm_count"]),
+            storm_timed_for=data.get("storm_timed_for"),
         )
 
 
@@ -465,6 +482,19 @@ def recommendation_json(rec: Recommendation) -> dict:
     }
 
 
+def departure_suggestion_json(suggestion: DepartureSuggestion | None) -> dict | None:
+    if suggestion is None:
+        return None
+    found = suggestion.departure_time is not None
+    return {
+        "departure_time": iso_utc(suggestion.departure_time) if found else None,
+        "wait_min": round(suggestion.wait_min) if suggestion.wait_min is not None else None,
+        "route_id": suggestion.route_id,
+        "high_miles": suggestion.high_miles,
+        "searched_hours": suggestion.searched_hours,
+    }
+
+
 def scenario_json(scenario: StormScenario | None) -> dict | None:
     if scenario is None:
         return None
@@ -496,9 +526,11 @@ def analyze_json(result: AnalyzeResult) -> dict:
             "scenario": req.scenario,
             "storm_count": req.storm_count,
             "weather_provider": req.weather.provider,
+            "storm_timed_for": iso_utc(result.storm_timed_for) if result.storm_timed_for else None,
         },
         "routes": [route_json(r) for r in result.routes],
         "recommendation": recommendation_json(result.recommendation),
+        "departure_suggestion": departure_suggestion_json(result.departure_suggestion),
         "warnings": list(result.warnings),
         "bounds": [_r(v, 5) for v in bounds],
         "scenario": scenario_json(result.scenario),

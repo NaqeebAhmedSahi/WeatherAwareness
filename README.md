@@ -48,6 +48,7 @@ This app answers one question: **which route should this truck take, leaving at 
 | Routes | Up to 3 distinct real road routes. If the road network only offers fewer, the app shows what exists and says so |
 | Checkpoints | ETA, forecast hour, wind, gusts, rain, snow, temperature, risk level and the reasons for it |
 | Recommendation | Ranked routes with a headline such as "Route B avoids 100.0 mi of No Travel conditions for +45 min" and the reasons behind it |
+| When to leave | When every route crosses Severe or No Travel weather, the app finds the earliest later departure (checked every 15 min for 24 h) at which one route avoids both, for example "Wait until 10:45 AM for a safer route". One click re-plans the trip leaving then, and a Back button returns to the original time |
 | Route cards | Distance, total time, rest stops and a risk ribbon showing where along the route the risk is |
 | Map | Routes coloured by risk, route labels, checkpoint popups, origin and destination conditions, rest stop markers, the truck's position at any hour |
 | Heatmap | Corridor grid with 49 hourly frames (0 to 48 h), a slider, and risk, wind, rain or snow views |
@@ -55,7 +56,7 @@ This app answers one question: **which route should this truck take, leaving at 
 | Display | Night and day themes, four map styles (Dark, Light, Streets, Satellite). The choice is remembered in the browser |
 | Weather source | A settings dialog to pick the forecast provider: Automatic, a keyless one (Open-Meteo, MET Norway) or a keyed one with your own API key, which can be tested before saving. The panel shows which provider served the trip |
 | Mobile | The map fills the screen and the trip panel is a bottom sheet with a grab handle. Drag or tap it to switch between a peek, half screen and full screen |
-| Demo mode | A clearly labelled "Simulate storm" switch, on by default, adds a synthetic storm to the live forecast, so the rules can be seen working on a calm day. Pick 1, 2 or 3 storms: one per route, fastest first, each drawn as its own dashed circle. Switch it off for the plain live forecast |
+| Demo mode | A clearly labelled "Simulate storm" switch, on by default, adds a synthetic storm to the live forecast, so the rules can be seen working on a calm day. Pick 1, 2 or 3 storms: one per route, fastest first, each drawn as its own dashed circle with a faint dotted outer edge. Switch it off for the plain live forecast |
 
 ## How it works
 
@@ -215,6 +216,14 @@ Routes are sorted on this key, smallest first:
 | 4 | Travel time, including rest | Assignment rule 4 |
 | 5 | Provider order | Fixed tie-break |
 
+The brief ranks on Severe miles first and doesn't mention No Travel. No Travel is ranked above Severe because a route through No Travel conditions should never beat one that only meets Severe. Without No Travel on any route, the order is exactly the brief's. When every route crosses No Travel, the app says so in a red notice, advises delaying the trip, and names the criterion that put the first route ahead (for example "all routes have the same No Travel and Severe miles and it has the fewest High miles").
+
+### When to leave instead
+
+When every route has Severe or No Travel miles, the app also looks for a better time to leave. It tries departures every 15 minutes, starting at the next quarter hour after the chosen departure (or after now, if that is later), for up to 24 hours. Each route keeps its path and checkpoints. Only their times move, and each checkpoint gets the forecast for its new ETA. The first departure at which any route has no Severe and no No Travel miles is suggested. If several routes are clear then, they are ranked as usual (High miles, average risk, duration). The suggestion names the route and the High-risk miles left on it. If nothing clears within 24 hours, the app says so and the least risky route stays recommended.
+
+"Show the trip leaving at ..." re-plans the trip at the suggested time. With the storm demo on, the re-run sends back the storm clock (`storm_timed_for`), so the storms stay exactly where they were and the suggested route comes back clear. The search reads one extra forecast window, once, and only on trips where every route is Severe or worse.
+
 Miles are rounded to 0.1 mi and averages to 0.01 before comparing, so floating-point noise can't flip a ranking. Each mile of road belongs to its nearest checkpoint (halfway to each neighbour), so the miles across all levels add up to the route distance.
 
 ## API reference
@@ -253,10 +262,11 @@ All endpoints are under `/api/` and return JSON.
 | `apply_hos` | Optional, default `true` |
 | `scenario` | Optional. `"live"` (default) or `"storm_demo"` for the simulated storm |
 | `storm_count` | Optional. 1 (default) to 3 simulated storms with `"storm_demo"`. The response lists them in `storms` (`scenario` stays the first), and the heatmap request takes the same `storms` list |
+| `storm_timed_for` | Optional. The clock the simulated storms are timed for, as echoed in `trip.storm_timed_for`. Send it back on a re-run to keep the same storms. Up to 2 days old. Omit it for a new trip (storms timed for now) |
 | `weather_provider` | Optional. `"auto"` (default) or a provider id from `/api/weather/providers/` |
 | `X-Weather-Api-Key` header | The user's key for a keyed `weather_provider`. Required when the server has no key for it. Never put in the body or URL |
 
-The response holds `trip` (resolved places and settings, including `weather_provider`), `routes` (each with `geometry`, `distance_mi`, `drive_duration_min`, `total_duration_min`, `departure_time`, `arrival_time`, `rest_stops`, `checkpoints` and `risk_summary`), `recommendation` (`route_id`, `ranking`, `headline`, `reasons`) and `warnings`. Each checkpoint has `mile`, `lat`, `lng`, `eta`, `forecast_time`, `weather` (wind, gusts, rain, snow, temperature) and `risk` (level per factor, the load rule that fired, and the reasons).
+The response holds `trip` (resolved places and settings, including `weather_provider`), `routes` (each with `geometry`, `distance_mi`, `drive_duration_min`, `total_duration_min`, `departure_time`, `arrival_time`, `rest_stops`, `checkpoints` and `risk_summary`), `recommendation` (`route_id`, `ranking`, `headline`, `reasons`), `departure_suggestion` and `warnings`. `departure_suggestion` is `null` while a route is clear of Severe weather. Otherwise it holds `departure_time`, `wait_min`, `route_id` and `high_miles` for the earliest clear departure (all `null` if none was found) and `searched_hours`. Each checkpoint has `mile`, `lat`, `lng`, `eta`, `forecast_time`, `weather` (wind, gusts, rain, snow, temperature) and `risk` (level per factor, the load rule that fired, and the reasons).
 
 ### POST /api/heatmap/
 
@@ -292,11 +302,11 @@ Every error has the same shape:
 - **Risk is classified on the values shown** (wind to 1 decimal, rain and snow to 2), so the level always matches the numbers on screen.
 - **Hours of service** follow the FMCSA property-carrier rules for the 30-minute break and the 10-hour rest. The 14-hour window and the 70-hour cycle are not modelled. You can switch rest breaks off in the form.
 - **Three routes.** OSRM often returns only 1 or 2 alternatives. The API then asks for routes through via points offset from the direct line, and falls back to combining legs of existing routes. A candidate is kept only if it is a real road route, at most 35% slower than the fastest, less than 80% shared with any other route, and free of U-turn spurs. The app never invents geometry.
-- **Simulated storm.** On a calm day every route is Low and the answer is simply the fastest route. The storm switch places a labelled synthetic storm on the fastest route's midpoint, peaking when a truck leaving now would reach it, so you can watch the rules, the ranking and the heatmap react. The storm is fixed in real time and drifts and fades over a few hours, so a later departure meets less of it, and a departure the next day misses it. With 2 or 3 storms, the extra ones go on the next fastest routes (or further along the only route), kept apart so each is its own circle. Where storms overlap, the stronger one counts, so they never add up. The switch is on by default in the app so a first trip shows the rules at work. It is marked in the UI and in the API response, and the API itself still defaults to `"live"`.
+- **Simulated storm.** On a calm day every route is Low and the answer is simply the fastest route. The storm switch places a labelled synthetic storm on the fastest route's midpoint, peaking when a truck leaving now would reach it, so you can watch the rules, the ranking and the heatmap react. The storm is fixed in real time and drifts and fades over a few hours, so a later departure meets less of it, and a departure the next day misses it. With 2 or 3 storms, the extra ones go on the next fastest routes (or further along the only route), kept apart so each is its own circle. Where storms overlap, the stronger one counts, so they never add up. Strength falls off as exp(-(d/r)²) from the centre. Inside the dashed circle (the radius r) the storm alone brings High or worse at its peak. The dotted ring at 1.5 r marks its outer edge, where its Moderate conditions end. Past it the storm adds under 0.4 in/hr of snow and 6 mph of wind, and nothing past 2 r. The switch is on by default in the app so a first trip shows the rules at work. It is marked in the UI and in the API response, and the API itself still defaults to `"live"`.
 
 ## Weather providers and API keys
 
-Out of the box the app needs no keys: Open-Meteo first, then MET Norway. Open-Meteo's free tier has no API keys at all. Its limits (600 calls a minute, 5,000 an hour, 10,000 a day) apply per server IP, so extra Open-Meteo keys would not help. What keeps the app running is a chain of different providers.
+Out of the box the app needs no keys: Open-Meteo first, then MET Norway. Open-Meteo's free tier has no API keys at all. Its limits (600 calls a minute, 5,000 an hour, 10,000 a day) apply per server IP, so extra Open-Meteo keys would not help. Each location in a request counts as a call, and a heatmap asks for up to 360 locations, so heavy use (a dozen or more trips an hour from one server) runs out the hourly allowance. Automatic then serves trips from MET Norway and says so in a note, until the hour resets. What keeps the app running is a chain of different providers.
 
 Providers are tried in the order of `WEATHER_PROVIDERS`. Each one only gets the locations the previous ones couldn't serve. A provider that answers with a rate limit is skipped until that limit resets (midnight UTC for a daily limit, the next hour for an hourly one, a minute otherwise). A provider that needs a key is skipped while its key is empty.
 

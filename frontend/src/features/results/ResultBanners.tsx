@@ -4,12 +4,15 @@ import { Badge } from '../../components/ui/Badge';
 import { Notice } from '../../components/ui/Notice';
 import type { AnalyzeResponse } from '../../types/api';
 import { stormsOf } from '../forecast/stormEncounter';
+import { DepartureSuggestion } from './DepartureSuggestion';
+import { rankedFirstBecause } from './rankedFirstBecause';
 import { stormTiming } from './stormTiming';
 
 const ALL_NO_TRAVEL_WARNING = /^Every route crosses No Travel/;
 
-/** Urgent → informational: all-routes-No-Travel, provider warnings, storm-demo disclosure. */
-export function ResultBanners({ result }: { result: AnalyzeResponse }) {
+/** Urgent → informational: all-routes-No-Travel, when to leave instead, provider warnings, storm-demo
+ * disclosure. `busy`: a re-run is in flight, so the suggestion's buttons wait. */
+export function ResultBanners({ result, busy = false }: { result: AnalyzeResponse; busy?: boolean }) {
   const recommended = result.routes.find((r) => r.id === result.recommendation.route_id);
   const storms = stormsOf(result);
   // The danger notice below already says every route crosses No Travel: skip the API's copy of it.
@@ -21,9 +24,10 @@ export function ResultBanners({ result }: { result: AnalyzeResponse }) {
       {result.recommendation.all_routes_no_travel && (
         <Notice role="alert" tone="danger" icon={<OctagonAlert />} title="Every route crosses No Travel conditions">
           Consider delaying departure or waiting the weather out.
-          {recommended && ` ${recommended.name} is ranked first because it has the fewest No Travel miles.`}
+          {recommended && ` ${recommended.name} is ranked first because ${rankedFirstBecause(recommended, result.routes)}.`}
         </Notice>
       )}
+      <DepartureSuggestion result={result} busy={busy} />
       {warnings.map((warning) => (
         <Notice key={warning} tone="warning" icon={<TriangleAlert />} title={warning} />
       ))}

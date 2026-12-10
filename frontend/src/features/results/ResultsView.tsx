@@ -88,7 +88,7 @@ export function ResultsView({
               {rerunError.message} Showing the previous result.
             </Notice>
           )}
-          <ResultBanners result={result} />
+          <ResultBanners result={result} busy={busy} />
         </div>
 
         {recommended && (

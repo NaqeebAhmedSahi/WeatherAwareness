@@ -18,6 +18,12 @@ import type { BasemapId } from '../../store/usePrefsStore';
 
 /** Storm ring opacity = base + perIntensity × intensity; its badge fades on the same scale. */
 export const STORM_RING_OPACITY = { base: 0.2, perIntensity: 0.6 } as const;
+/**
+ * The dashed circle is the storm's radius: inside it the storm alone brings High or worse at its
+ * peak. The faint dotted ring at this multiple marks its outer edge, where its Moderate conditions
+ * end: beyond it the storm adds under 0.4 in/hr of snow and 6 mph of wind.
+ */
+export const STORM_EDGE_RADII = 1.5;
 export type MapTone = 'dark' | 'light';
 
 const SATELLITE_STYLE: StyleSpecification = {
@@ -84,6 +90,7 @@ export const SRC = {
 export const LYR = {
   heat: 'wx-heat',
   stormRing: 'wx-storm-ring',
+  stormEdge: 'wx-storm-edge',
   routeGlow: 'wx-route-glow',
   routeCasing: 'wx-route-casing',
   routeLine: 'wx-route-line',
@@ -191,15 +198,30 @@ export function installLayers(map: MapLibreMap, tone: MapTone = 'dark'): void {
 
   // ── Simulated storm footprint (dashed ring; the heatmap already shows its intensity) ──
   map.addSource(SRC.storm, { type: 'geojson', data: empty() });
+  const ringOpacity: ExpressionSpecification = ['+', STORM_RING_OPACITY.base, ['*', ['get', 'intensity'], STORM_RING_OPACITY.perIntensity]];
+  add({
+    id: LYR.stormEdge,
+    type: 'line',
+    source: SRC.storm,
+    filter: ['==', ['get', 'ring'], 'edge'],
+    paint: {
+      'line-color': color.stormRing,
+      'line-width': 1,
+      'line-dasharray': [0.5, 3],
+      'line-opacity': ['*', 0.6, ringOpacity],
+    },
+    layout: { 'line-cap': 'round' },
+  });
   add({
     id: LYR.stormRing,
     type: 'line',
     source: SRC.storm,
+    filter: ['==', ['get', 'ring'], 'core'],
     paint: {
       'line-color': color.stormRing,
       'line-width': 1.4,
       'line-dasharray': [2, 2],
-      'line-opacity': ['+', STORM_RING_OPACITY.base, ['*', ['get', 'intensity'], STORM_RING_OPACITY.perIntensity]],
+      'line-opacity': ringOpacity,
     },
   });
 

@@ -17,5 +17,10 @@ export function stormTiming(scenario: StormScenario, routes: readonly EncounterR
   if (encounter.lateH > NEAR_PEAK_H)
     return `It peaks ${when}, ${hours} h before ${who} reaches it, so the truck meets a weaker storm.`;
   if (encounter.lateH < -NEAR_PEAK_H) return `It peaks ${when}, ${hours} h after ${who} passes, so the truck meets its leading edge.`;
-  return `It peaks ${when}, as ${who} reaches it.`;
+  const minutes = Math.round(Math.abs(encounter.lateH) * 60);
+  // Storms are timed for a truck leaving now, so a departure set a little in the past or future
+  // shifts the meeting by minutes: say so rather than claim an exact match.
+  if (minutes < 5) return `It peaks ${when}, as ${who} reaches it.`;
+  const order = encounter.lateH > 0 ? 'before' : 'after';
+  return `It peaks ${when}, ${minutes} min ${order} ${who} reaches it, so the truck meets it near full strength.`;
 }

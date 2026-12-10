@@ -246,3 +246,47 @@ describe('weather source', () => {
     expect(analyzeMock).not.toHaveBeenCalled();
   });
 });
+
+describe('leaveAt (the suggested wait)', () => {
+  const later = '2026-12-10T23:30:00Z';
+  const timedFor = '2026-12-10T19:15:00Z';
+
+  it('re-plans at the suggested time with the same storm clock, and can go back', async () => {
+    const first: AnalyzeResponse = { ...sample, trip: { ...sample.trip, storm_timed_for: timedFor } };
+    const echo = (req: AnalyzeRequest): AnalyzeResponse => ({
+      ...first,
+      trip: { ...first.trip, departure_time: req.departure_time, storm_timed_for: req.storm_timed_for ?? null },
+      generated_at: `${req.departure_time}-run`,
+    });
+    analyzeMock.mockImplementation(async (req) => echo(req));
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...first.trip });
+    const original = useTripStore.getState().result!.trip.departure_time;
+
+    await useTripStore.getState().leaveAt(later);
+    const sent = analyzeMock.mock.calls.at(-1)![0];
+    expect(sent.departure_time).toBe(later);
+    expect(sent.storm_timed_for).toBe(timedFor);
+    expect(useTripStore.getState().result!.trip.departure_time).toBe(later);
+    expect(useTripStore.getState().suggestedFrom).toBe(original);
+
+    // A re-run at the same departure (new interval) keeps the way back.
+    await useTripStore.getState().reanalyze({ sample_interval_mi: 50 });
+    expect(useTripStore.getState().suggestedFrom).toBe(original);
+
+    await useTripStore.getState().backToOriginalDeparture();
+    expect(analyzeMock.mock.calls.at(-1)![0].departure_time).toBe(original);
+    expect(analyzeMock.mock.calls.at(-1)![0].storm_timed_for).toBe(timedFor);
+    expect(useTripStore.getState().suggestedFrom).toBeNull();
+  });
+
+  it('keeps no way back when the re-run fails', async () => {
+    analyzeMock.mockResolvedValueOnce(sample);
+    heatmapMock.mockResolvedValue(heatmap);
+    await useTripStore.getState().analyze({ ...sample.trip });
+    analyzeMock.mockRejectedValueOnce(new ApiError('weather_unavailable', 'No weather.'));
+    await useTripStore.getState().leaveAt(later);
+    expect(useTripStore.getState().suggestedFrom).toBeNull();
+    expect(useTripStore.getState().result).toBe(sample);
+  });
+});

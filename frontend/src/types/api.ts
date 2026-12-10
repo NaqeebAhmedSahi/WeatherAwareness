@@ -41,6 +41,9 @@ export interface AnalyzeRequest {
   scenario: ScenarioName;
   /** Simulated storms (1 to 3, default 1) when `scenario` is "storm_demo": one per route, fastest first. */
   storm_count?: number;
+  /** The clock the simulated storms are timed for, as echoed in `trip.storm_timed_for`. Sent back
+   * on a re-run so the storms stay where they were. Omit for a new trip (storms timed for now). */
+  storm_timed_for?: string | null;
   /** Weather source to use (default "auto"). A user's API key goes in the X-Weather-Api-Key header. */
   weather_provider?: WeatherProviderId;
 }
@@ -153,12 +156,29 @@ export interface TripEcho {
   storm_count?: number;
   /** The weather source that was asked for (`sources.weather` names the one(s) that answered). */
   weather_provider: WeatherProviderId;
+  /** The clock the simulated storms are timed for (null without the storm demo, older servers: absent). */
+  storm_timed_for?: string | null;
+}
+
+/** A later departure at which one route avoids Severe and No Travel weather. Only sent when every
+ * route crosses Severe or No Travel weather at the chosen departure. */
+export interface DepartureSuggestion {
+  /** null: no departure within `searched_hours` clears any route. */
+  departure_time: string | null;
+  /** Minutes after the chosen departure. */
+  wait_min: number | null;
+  route_id: string | null;
+  /** High-risk miles left on that route. */
+  high_miles: number | null;
+  searched_hours: number;
 }
 
 export interface AnalyzeResponse {
   trip: TripEcho;
   routes: Route[];
   recommendation: Recommendation;
+  /** null when a route is clear of Severe weather (older servers: absent). */
+  departure_suggestion?: DepartureSuggestion | null;
   warnings: string[];
   /** [minLng, minLat, maxLng, maxLat] */
   bounds: [number, number, number, number];

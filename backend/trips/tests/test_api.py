@@ -187,6 +187,7 @@ ANALYZE = {
             "visual-crossing",
             "openweathermap",
         ),
+        "storm_timed_for": Nullable("ts"),
     },
     "routes": ListOf(ROUTE),
     "recommendation": {
@@ -197,6 +198,15 @@ ANALYZE = {
         "all_routes_no_travel": bool,
         "criteria": ListOf(str),
     },
+    "departure_suggestion": Nullable(
+        {
+            "departure_time": Nullable("ts"),
+            "wait_min": Nullable(int),
+            "route_id": Nullable(Enum("A", "B", "C")),
+            "high_miles": Nullable(NUM),
+            "searched_hours": int,
+        }
+    ),
     "warnings": ListOf(str),
     "bounds": ListOf(NUM, length=4),
     "scenario": Nullable(SCENARIO),
@@ -324,6 +334,9 @@ ANALYZE_INVALID = [
     ("storm_count", 0),
     ("storm_count", 4),
     ("storm_count", "many"),
+    ("storm_timed_for", "soon"),
+    ("storm_timed_for", lambda p: iso_utc(NOW - timedelta(days=2, minutes=5))),
+    ("storm_timed_for", lambda p: iso_utc(NOW + timedelta(hours=1, minutes=5))),
 ]
 
 
@@ -481,6 +494,40 @@ def test_storm_demo_then_heatmap_round_trip(client, providers):
     assert all(0 <= r < grid["rows"] and 0 <= c < grid["cols"] for r, c in body["cells"])
     assert max(max(row) for row in body["score"]) >= 3  # the simulated storm shows up
     assert all(0 <= v <= 4 for row in body["score"] for v in row)
+
+
+def test_storm_clock_is_echoed_and_reused(client, providers):
+    first = post(
+        client,
+        "/api/analyze/",
+        analyze_payload(scenario="storm_demo", storm_count=3, load_lb=42000),
+    ).json()
+    timed_for = first["trip"]["storm_timed_for"]
+    assert timed_for is not None
+    suggestion = first["departure_suggestion"]
+    assert suggestion["departure_time"] and suggestion["route_id"] in ("A", "B", "C")
+
+    rerun = post(
+        client,
+        "/api/analyze/",
+        analyze_payload(
+            scenario="storm_demo",
+            storm_count=3,
+            load_lb=42000,
+            departure_time=suggestion["departure_time"],
+            storm_timed_for=timed_for,
+        ),
+    ).json()
+    assert rerun["trip"]["storm_timed_for"] == timed_for
+    assert rerun["storms"] == first["storms"]
+    assert rerun["recommendation"]["route_id"] == suggestion["route_id"]
+    assert rerun["departure_suggestion"] is None
+
+
+def test_live_trips_have_no_storm_clock(client, providers):
+    body = post(client, "/api/analyze/", analyze_payload()).json()
+    assert body["trip"]["storm_timed_for"] is None
+    assert body["departure_suggestion"] is None
 
 
 def test_three_storms_each_on_their_own_route_then_heatmap(client, providers):

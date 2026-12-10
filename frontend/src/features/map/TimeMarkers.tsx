@@ -14,7 +14,7 @@ import { compassPoint, forecastOriginMs, timeAtHour, truckClockLabel } from '../
 import { stormsOf } from '../forecast/stormEncounter';
 import { circleRing, destinationPoint, pointAtMile, rankedEdgeBearings, stormStateAt } from './geometry';
 import type { EdgeBearing } from './geometry';
-import { SRC, STORM_RING_OPACITY } from './mapLayers';
+import { LYR, SRC, STORM_EDGE_RADII, STORM_RING_OPACITY } from './mapLayers';
 import { useMapApi } from './MapContext';
 import { MapMarker } from './MapPortals';
 import { routeModel } from './routeModel';
@@ -141,8 +141,8 @@ const EDGE_ANCHOR = {
 } as const satisfies Record<EdgeBearing, string>;
 
 /** Rough size of a storm badge (px), to test whether a side keeps it on screen. */
-const BADGE_W = 160;
-const BADGE_H = 36;
+const BADGE_W = 150;
+const BADGE_H = 48;
 
 type Box = { left: number; top: number; right: number; bottom: number };
 
@@ -153,6 +153,22 @@ function badgeBox(x: number, y: number, bearing: EdgeBearing): Box {
   const left = x + dx * BADGE_W;
   const top = y + dy * BADGE_H;
   return { left, top, right: left + BADGE_W, bottom: top + BADGE_H };
+}
+
+/**
+ * How far (px) past the circle's edge a badge may sit. A small circle (35 mi at a wide zoom) is
+ * narrower than the badge, so right at its edge every side can still lie on the route through
+ * its centre: then the badge steps out along the same bearing.
+ */
+const BADGE_GAPS = [0, 28, 60] as const;
+
+/** Where a badge sits: a side of its circle, and how far past the edge. */
+type BadgeSpot = { side: EdgeBearing; gap: number };
+
+/** Screen offset (px) that moves a badge `gap` further out along `side`. */
+function gapOffset({ side, gap }: BadgeSpot): [number, number] {
+  const rad = (side * Math.PI) / 180;
+  return [Math.round(Math.sin(rad) * gap), Math.round(-Math.cos(rad) * gap)];
 }
 
 const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -182,7 +198,7 @@ const EDGE_ORIGIN = {
 /** Below ~4 % of peak a storm has effectively dissipated in the forecast. */
 const STORM_VISIBLE_INTENSITY = 0.04;
 
-/** Every simulated storm at the slider's time: one dashed circle each, plus a badge on its centre. */
+/** Every simulated storm at the slider's time: a dashed core circle and a dotted outer edge each, plus a badge. */
 export function StormOverlay() {
   const { map, getObstacleElements } = useMapApi();
   const result = useTripStore((s) => s.result);
@@ -209,7 +225,7 @@ export function StormOverlay() {
   // ...and each takes the best side that keeps it on the map and off the legend and timeline,
   // where it is drawn now (storms drift). A side that still fits is kept, so badges don't hop
   // during playback. Re-checked after camera moves, resizes and panel changes.
-  const [picked, setPicked] = useState<readonly EdgeBearing[]>([]);
+  const [picked, setPicked] = useState<readonly BadgeSpot[]>([]);
   useEffect(() => {
     const place = () => {
       const container = map.getContainer();
@@ -223,22 +239,56 @@ export function StormOverlay() {
         .map((el) => el.getBoundingClientRect())
         .filter((r) => r.width > 0 && r.height > 0)
         .map(local);
-      const fits = (b: Box) =>
-        b.left >= 0 && b.top >= 0 && b.right <= box.width && b.bottom <= box.height && !obstacles.some((o) => overlaps(b, o));
+      const onMap = (b: Box) => b.left >= 0 && b.top >= 0 && b.right <= box.width && b.bottom <= box.height;
+      // Map-drawn things a badge should not cover: route lines, then the basemap's place names.
+      const routeLayers = [LYR.routeLine, ...(result?.routes.map((_, i) => LYR.risk(i)) ?? [])].filter((id) =>
+        map.getLayer(id),
+      );
+      const labelLayers = (map.getStyle().layers ?? []).filter((l) => l.type === 'symbol').map((l) => l.id);
+      const under = (b: Box, layers: string[]) =>
+        layers.length === 0
+          ? 0
+          : map.queryRenderedFeatures(
+              [
+                [b.left, b.top],
+                [b.right, b.bottom],
+              ],
+              { layers },
+            ).length;
+      const hits = (b: Box, layers: string[]) => under(b, layers) > 0;
+      const labelsUnder = (b: Box) => Math.min(under(b, labelLayers), 5);
+      // Lower is better: off the map, then over a panel or marker, then a route line, then each
+      // town name covered, then distance from the circle.
+      const cost = (b: Box, gap: number) =>
+        (onMap(b) ? 0 : 1000) +
+        (obstacles.some((o) => overlaps(b, o)) ? 100 : 0) +
+        (hits(b, routeLayers) ? 10 : 0) +
+        labelsUnder(b) +
+        BADGE_GAPS.indexOf(gap as (typeof BADGE_GAPS)[number]) * 0.5;
       setPicked((prev) => {
         const next = ranked.map(({ scenario, sides }, i) => {
           const center = centers[i]?.center ?? scenario.center;
-          const boxOn = (side: EdgeBearing) => {
-            const p = map.project(destinationPoint(center, side, scenario.radius_mi));
-            return badgeBox(p.x, p.y, side);
+          const boxOn = (spot: BadgeSpot) => {
+            const p = map.project(destinationPoint(center, spot.side, scenario.radius_mi));
+            const [dx, dy] = gapOffset(spot);
+            return badgeBox(p.x + dx, p.y + dy, spot.side);
           };
-          const fitsOn = (side: EdgeBearing) => fits(boxOn(side));
+          const costOf = (spot: BadgeSpot) => cost(boxOn(spot), spot.gap);
           const kept = prev.length === ranked.length ? prev[i] : undefined;
-          const side = kept != null && fitsOn(kept) ? kept : (sides.find(fitsOn) ?? sides[0]);
-          obstacles.push(boxOn(side)); // later badges keep clear of this one
-          return side;
+          let best: BadgeSpot = kept && costOf(kept) === 0 ? kept : { side: sides[0], gap: 0 };
+          let bestCost = costOf(best);
+          // Nearest gap first, sides ranked by room from the routes: the first of the cheapest wins.
+          for (const gap of BADGE_GAPS)
+            for (const side of sides) {
+              if (bestCost === 0) break;
+              const c = costOf({ side, gap });
+              if (c < bestCost) [best, bestCost] = [{ side, gap }, c];
+            }
+          obstacles.push(boxOn(best)); // later badges keep clear of this one
+          return best;
         });
-        return prev.length === next.length && prev.every((side, i) => side === next[i]) ? prev : next;
+        const same = prev.length === next.length && prev.every((p, i) => p.side === next[i].side && p.gap === next[i].gap);
+        return same ? prev : next;
       });
     };
     // One frame later, so route labels moved by the same camera change have settled.
@@ -258,14 +308,15 @@ export function StormOverlay() {
       map.off('resize', schedule);
       ro.disconnect();
     };
-  }, [map, ranked, centers, getObstacleElements]);
+  }, [map, result, ranked, centers, getObstacleElements]);
 
   const storms = useMemo(
     () =>
       ranked.flatMap(({ scenario, sides }, i) => {
         const state = centers[i];
         if (!state) return [];
-        return [{ scenario, side: picked[i] ?? sides[0], state, visible: state.intensity > STORM_VISIBLE_INTENSITY }];
+        const spot = picked[i] ?? { side: sides[0], gap: 0 };
+        return [{ scenario, spot, state, visible: state.intensity > STORM_VISIBLE_INTENSITY }];
       }),
     [ranked, centers, picked],
   );
@@ -277,21 +328,27 @@ export function StormOverlay() {
       type: 'FeatureCollection',
       features: storms
         .filter((s) => s.visible)
-        .map(({ scenario, state }) => ({
-          type: 'Feature' as const,
-          properties: { intensity: state.intensity, route: scenario.route_id ?? null },
-          geometry: { type: 'Polygon' as const, coordinates: [circleRing(state.center, scenario.radius_mi)] },
-        })),
+        .flatMap(({ scenario, state }) =>
+          (['core', 'edge'] as const).map((ring) => ({
+            type: 'Feature' as const,
+            properties: { intensity: state.intensity, route: scenario.route_id ?? null, ring },
+            geometry: {
+              type: 'Polygon' as const,
+              coordinates: [circleRing(state.center, scenario.radius_mi * (ring === 'edge' ? STORM_EDGE_RADII : 1))],
+            },
+          })),
+        ),
     });
   }, [map, storms]);
 
   const many = storms.length > 1;
-  return storms.map(({ scenario, side, state, visible }, i) => (
-    // Anchor is fixed per marker, so the side is part of the key.
+  return storms.map(({ scenario, spot, state, visible }, i) => (
+    // Anchor and offset are fixed per marker, so the spot is part of the key.
     <MapMarker
-      key={`${scenario.route_id ?? ''}${scenario.peak_time}${side}`}
-      lngLat={destinationPoint(state.center, side, scenario.radius_mi)}
-      anchor={EDGE_ANCHOR[side]}
+      key={`${scenario.route_id ?? ''}${scenario.peak_time}${spot.side}:${spot.gap}`}
+      lngLat={destinationPoint(state.center, spot.side, scenario.radius_mi)}
+      anchor={EDGE_ANCHOR[spot.side]}
+      offset={gapOffset(spot)}
       zIndex={1}
       hidden={!visible}
       passThrough
@@ -301,13 +358,14 @@ export function StormOverlay() {
         style={{
           opacity: badgeOpacity(state.intensity),
           transform: `scale(${badgeScale(state.intensity)})`,
-          transformOrigin: EDGE_ORIGIN[side],
+          transformOrigin: EDGE_ORIGIN[spot.side],
         }}
         data-storm={i + 1}
         aria-hidden
       >
         {STORM_BADGE}
-        <span className="mt-0.5 text-[10px] text-fuchsia-200/80 [text-shadow:0_1px_2px_rgb(0_0_0/0.9)] light:text-fuchsia-800 light:[text-shadow:0_0_3px_rgb(255_255_255/0.95)]">
+        {/* Backed, so it stays legible where a dense map leaves no spot clear of town names. */}
+        <span className="mt-0.5 rounded bg-surface-950/75 px-1 text-[10px] text-fuchsia-200/90 light:bg-surface-900/85 light:text-fuchsia-800">
           {many && `${scenario.route_id ? `Route ${scenario.route_id}` : `Storm ${i + 1}`} · `}
           {compassPoint(scenario.bearing_deg)} {Math.round(scenario.speed_mph)} mph
         </span>

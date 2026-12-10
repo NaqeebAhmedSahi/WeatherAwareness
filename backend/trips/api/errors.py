@@ -39,6 +39,7 @@ FIELD_LABELS = {
     "apply_hos": "Hours-of-service option",
     "scenario": "Scenario",
     "storm_count": "Storm count",
+    "storm_timed_for": "Storm clock",
     "storms": "Storms",
     "weather_provider": "Weather source",
     "weather_api_key": "Weather API key",

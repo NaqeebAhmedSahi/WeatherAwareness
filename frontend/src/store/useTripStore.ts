@@ -48,6 +48,8 @@ interface TripState {
    * resumes from the current hour only on that route, and starts any other at its departure. */
   hourRouteId: string | null;
   isPlaying: boolean;
+  /** The departure the trip had before `leaveAt` moved it to a suggested one (null otherwise). */
+  suggestedFrom: string | null;
 
   /** Plan a trip. It always uses the weather source saved in the settings. */
   analyze: (req: AnalyzeRequest) => Promise<void>;
@@ -55,6 +57,10 @@ interface TripState {
   reanalyze: (patch: Partial<AnalyzeRequest>) => Promise<void>;
   /** The weather source changed: re-run the trip on screen (or the re-run in flight) with it. */
   refreshWeather: () => Promise<void>;
+  /** Re-plan the trip on screen leaving at `departure` (the suggested wait), same storms. */
+  leaveAt: (departure: string) => Promise<void>;
+  /** Undo `leaveAt`: re-plan with the departure the trip had before. */
+  backToOriginalDeparture: () => Promise<void>;
   loadHeatmap: () => Promise<void>;
   selectRoute: (id: string | null) => void;
   hoverRoute: (id: string | null) => void;
@@ -110,6 +116,7 @@ export const useTripStore = create<TripState>()((set, get) => ({
   forecastHour: 0,
   hourRouteId: null,
   isPlaying: false,
+  suggestedFrom: null,
 
   analyze: async (trip) => {
     analyzeController?.abort();
@@ -130,9 +137,12 @@ export const useTripStore = create<TripState>()((set, get) => ({
       const reuseHeatmap =
         heatmapKey === JSON.stringify(heatmapRequestFor(result)) &&
         (heatmapStatus === 'success' || heatmapStatus === 'loading');
+      const sameDeparture = get().result?.trip.departure_time === result.trip.departure_time;
       set({
         result,
         analyzeStatus: 'success',
+        // A re-run at the same departure (e.g. a new interval) keeps the way back to the old one.
+        ...(sameDeparture ? {} : { suggestedFrom: null }),
         selectedRouteId: result.recommendation.route_id,
         hoveredRouteId: null,
         activeCheckpoint: null,
@@ -169,6 +179,19 @@ export const useTripStore = create<TripState>()((set, get) => ({
     // A re-run in flight (e.g. a new sample interval) is restarted so its change isn't lost.
     if (analyzeStatus === 'loading' && lastRequest) await get().analyze(lastRequest);
     else if (result) await get().reanalyze({});
+  },
+
+  leaveAt: async (departure) => {
+    const from = get().result?.trip.departure_time;
+    if (!from) return;
+    // `result.trip` echoes storm_timed_for, so the re-run keeps the very storms the wait avoids.
+    await get().reanalyze({ departure_time: departure });
+    if (get().result?.trip.departure_time === departure) set({ suggestedFrom: from });
+  },
+
+  backToOriginalDeparture: async () => {
+    const from = get().suggestedFrom;
+    if (from) await get().reanalyze({ departure_time: from });
   },
 
   loadHeatmap: async () => {
@@ -220,6 +243,7 @@ export const useTripStore = create<TripState>()((set, get) => ({
       forecastHour: 0,
       hourRouteId: null,
       isPlaying: false,
+      suggestedFrom: null,
     });
   },
 }));

@@ -23,14 +23,17 @@ from .domain import (
     AnalyzeResult,
     Checkpoint,
     CheckpointLocation,
+    DepartureSuggestion,
     Place,
     RestStop,
+    RiskLevel,
+    RiskSummary,
     RouteGeometry,
     StormScenario,
     TimelinePoint,
     TripRequest,
 )
-from .errors import SameLocation
+from .errors import SameLocation, WeatherUnavailable
 from .scenario import apply_storm, build_storm_scenario, strongest_intensity
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,10 @@ STORM_CLOCK_STEP = timedelta(minutes=15)
 STORM_POINTS = (0.5, 0.3, 0.7, 0.2, 0.8)
 # Two storm centres closer than this many radii read as one storm on the map.
 STORM_SEPARATION_RADII = 1.6
+# When every route crosses Severe or No Travel weather, later departures are tried every
+# SUGGEST_STEP for up to SUGGEST_MAX_WAIT, and the earliest that clears a route is suggested.
+SUGGEST_STEP = timedelta(minutes=15)
+SUGGEST_MAX_WAIT = timedelta(hours=24)
 
 
 @dataclass
@@ -99,17 +106,22 @@ def analyze_trip(req: TripRequest, now: datetime | None = None) -> AnalyzeResult
     )
     timer.mark("weather")
 
-    storms = (
-        _storm_scenarios(plans, storm_clock(now), req.storm_count)
-        if req.scenario == "storm_demo"
-        else []
-    )
+    timed_for = None
+    storms: list[StormScenario] = []
+    if req.scenario == "storm_demo":
+        timed_for = (req.storm_timed_for or storm_clock(now)).astimezone(timezone.utc)
+        storms = _storm_scenarios(plans, timed_for, req.storm_count)
     routes = [
         _analyze_route(ROUTE_IDS[i], plan, series, req.load_lb, departure, storms)
         for i, plan in enumerate(plans)
     ]
     recommendation = recommend.build_recommendation(routes)
     timer.mark("risk")
+
+    suggestion = None
+    if all(_crosses_severe(r.risk_summary) for r in routes):
+        suggestion = _suggest_departure(plans, req, departure, now, storms)
+        timer.mark("suggest")
 
     warnings = list(warnings)
     if departure - now > RELIABLE_FORECAST:
@@ -143,6 +155,8 @@ def analyze_trip(req: TripRequest, now: datetime | None = None) -> AnalyzeResult
         storms=storms,
         generated_at=datetime.now(timezone.utc),
         weather_sources=weather_sources,
+        departure_suggestion=suggestion,
+        storm_timed_for=timed_for,
     )
 
 
@@ -243,16 +257,95 @@ def _storm_text(k: int, plan_index: int) -> str:
     )
 
 
-def _analyze_route(
-    route_id: str,
+def _crosses_severe(summary: RiskSummary) -> bool:
+    """Any Severe or No Travel mileage, at the precision the ranking uses."""
+    return (
+        round(summary.miles(RiskLevel.NO_TRAVEL), 1) > 0
+        or round(summary.miles(RiskLevel.SEVERE), 1) > 0
+    )
+
+
+def _suggest_departure(
+    plans: list[_RoutePlan],
+    req: TripRequest,
+    departure: datetime,
+    now: datetime,
+    storms: list[StormScenario],
+) -> DepartureSuggestion:
+    """The earliest later departure at which a route has no Severe or No Travel miles.
+
+    Departures on the quarter hour after the chosen one (or after now, if that is later) are
+    tried every ``SUGGEST_STEP`` for ``SUGGEST_MAX_WAIT``. The storms stay fixed in real time,
+    so a later truck meets less of them. Each route keeps its path and its checkpoints, only
+    their times move. At the first departure that clears a route, the clear routes are ranked
+    as usual (High miles, average risk, duration, provider order) and the best is suggested.
+    """
+    searched_hours = int(SUGGEST_MAX_WAIT.total_seconds() // 3600)
+    base = max(departure, now)
+    step = SUGGEST_STEP.total_seconds()
+    first = (
+        datetime.fromtimestamp(math.floor(base.timestamp() / step) * step, tz=timezone.utc)
+        + SUGGEST_STEP
+    )
+    last = base + SUGGEST_MAX_WAIT
+    longest = timedelta(seconds=max(p.total_s for p in plans))
+    try:
+        series = weather.fetch_hourly(
+            [(loc.lng, loc.lat) for plan in plans for loc in plan.locations],
+            first.replace(minute=0) - WEATHER_MARGIN,
+            last + longest + WEATHER_MARGIN,
+            req.weather,
+        )
+    except WeatherUnavailable:
+        logger.info("departure suggestion skipped: no weather for the later window")
+        return DepartureSuggestion(searched_hours=searched_hours)
+    covered_until = datetime.fromtimestamp(
+        min(s.times[-1] for s in series.values()), tz=timezone.utc
+    ) + timedelta(minutes=30)
+
+    candidate = first
+    while candidate <= last:
+        shift = candidate - departure
+        clear = []
+        for i, plan in enumerate(plans):
+            if candidate + timedelta(seconds=plan.total_s) > covered_until:
+                continue  # beyond the forecast: unknown, never suggested
+            summary = scoring.summarize_route(
+                _checkpoints(plan, series, req.load_lb, storms, shift)
+            )
+            if not _crosses_severe(summary):
+                key = (
+                    round(summary.miles(RiskLevel.HIGH), 1),
+                    round(summary.average_risk, 2),
+                    round(plan.total_s / 60, 1),
+                    i,
+                )
+                clear.append((key, i, summary))
+        if clear:
+            _, i, summary = min(clear)
+            return DepartureSuggestion(
+                searched_hours=searched_hours,
+                departure_time=candidate,
+                route_id=ROUTE_IDS[i],
+                wait_min=shift.total_seconds() / 60,
+                high_miles=round(summary.miles(RiskLevel.HIGH), 1),
+            )
+        candidate += SUGGEST_STEP
+    return DepartureSuggestion(searched_hours=searched_hours)
+
+
+def _checkpoints(
     plan: _RoutePlan,
     series: dict[weather.GridKey, weather.HourlySeries],
     load_lb: float,
-    departure: datetime,
     storms: list[StormScenario],
-) -> AnalyzedRoute:
+    shift: timedelta = timedelta(0),
+) -> list[Checkpoint]:
+    """The plan's checkpoints with weather and risk, for a departure ``shift`` later."""
     analyzed: list[Checkpoint] = []
     for loc in plan.locations:
+        if shift:
+            loc = replace(loc, eta=loc.eta + shift)
         hourly = weather.series_for(series, (loc.lng, loc.lat))
         forecast_time, sample = weather.sample_at(hourly, loc.eta)
         if storms:
@@ -261,6 +354,18 @@ def _analyze_route(
             )
         sample = weather.at_report_precision(sample)
         analyzed.append(Checkpoint(loc, forecast_time, sample, risk.assess(sample, load_lb)))
+    return analyzed
+
+
+def _analyze_route(
+    route_id: str,
+    plan: _RoutePlan,
+    series: dict[weather.GridKey, weather.HourlySeries],
+    load_lb: float,
+    departure: datetime,
+    storms: list[StormScenario],
+) -> AnalyzedRoute:
+    analyzed = _checkpoints(plan, series, load_lb, storms)
 
     geometry = plan.geometry
     return AnalyzedRoute(

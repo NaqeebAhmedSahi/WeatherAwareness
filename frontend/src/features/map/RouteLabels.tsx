@@ -26,6 +26,14 @@ function worstMiles(route: Route): { text: string; danger: boolean } {
   return { text: `${Math.round(m.severe)} Severe mi`, danger: m.severe > 0 };
 }
 
+/** The truck marker's visible parts (icon, clock tag, hazard pill), empty when it is hidden. */
+function truckElements(container: HTMLElement): Element[] {
+  const truck = container.querySelector<HTMLElement>('.wx-truck');
+  const marker = truck?.closest<HTMLElement>('.wx-marker');
+  if (!truck || marker?.style.visibility === 'hidden') return [];
+  return [truck, ...truck.querySelectorAll('*')].filter((el) => el.getBoundingClientRect().width > 0);
+}
+
 const sameSlots = (a: Record<string, number>, b: Record<string, number>) =>
   Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
 
@@ -54,6 +62,8 @@ export function RouteLabels() {
       const obstacles = getObstacleElements()
         .map((el) => local(el.getBoundingClientRect()))
         .filter((r) => r.right > r.left && r.bottom > r.top);
+      // The truck, its clock tag and hazard pill: a chip it drives onto moves aside (see below).
+      for (const el of truckElements(map.getContainer())) obstacles.push(local(el.getBoundingClientRect()));
       if (sheetCover > 0) obstacles.push({ left: 0, top: box.height - sheetCover, right: box.width, bottom: box.height });
       // Never cover the checkpoint whose details are open.
       const cp = activeCheckpoint
@@ -86,10 +96,27 @@ export function RouteLabels() {
     place();
     map.on('moveend', place);
     map.on('resize', place);
+    // The truck moves with the forecast slider: re-place only when it lands on a chip, so chips
+    // stay put during playback until the truck actually reaches one.
+    let frame = 0;
+    const unsubscribe = useTripStore.subscribe((s, prev) => {
+      if (s.forecastHour === prev.forecastHour && s.selectedRouteId === prev.selectedRouteId) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const truck = truckElements(map.getContainer()).map((el) => el.getBoundingClientRect());
+        const covered = [...chipEls.current.values()].some((chip) => {
+          const c = chip.getBoundingClientRect();
+          return truck.some((t) => t.left < c.right && c.left < t.right && t.top < c.bottom && c.top < t.bottom);
+        });
+        if (covered) place();
+      });
+    });
     // Legend expand/collapse and timeline height changes move the obstacles.
     const ro = new ResizeObserver(place);
     for (const el of getObstacleElements()) ro.observe(el);
     return () => {
+      unsubscribe();
+      cancelAnimationFrame(frame);
       map.off('moveend', place);
       map.off('resize', place);
       ro.disconnect();

@@ -21,6 +21,15 @@ describe('storm timing against the truck reaching it', () => {
     expect(stormTiming(storm, [route('2026-12-09T23:00:00Z')])).toMatch(/, 3 h before the fastest route reaches it, so the truck meets a weaker storm\.$/);
   });
 
+  it('gives the minutes when the truck is a little off the peak', () => {
+    // Leaving 15 min early (the form's departure is in the past when the trip is run).
+    expect(stormTiming(storm, [route('2026-12-09T19:45:00Z')])).toMatch(
+      /, 15 min after the fastest route reaches it, so the truck meets it near full strength\.$/,
+    );
+    expect(stormTiming(storm, [route('2026-12-09T20:20:00Z')])).toMatch(/, 20 min before the fastest route reaches it/);
+    expect(stormTiming(storm, [route('2026-12-09T20:03:00Z')])).toMatch(/, as the fastest route reaches it\.$/);
+  });
+
   it('misses it when the truck gets there two sigmas after the peak', () => {
     expect(stormTiming(storm, [route('2026-12-10T06:00:00Z')])).toMatch(/has passed before the truck gets there\.$/);
   });
